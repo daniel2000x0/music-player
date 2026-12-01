@@ -8,12 +8,12 @@ export const MAX_ARTWORK_SIZE = 420;
  *
  * LÓGICA: es una vista previa, no un lector completo (ese sigue siendo el
  * modal). Al ser fijo, la distribución del reproductor no baila entre canciones
- * con y sin letra.
+ * con y sin letra. Debe ser suficiente para una frase legible en una sola línea.
  */
 export function inlineLyricsBoxHeight(height: number): number {
-  if (height < 680) return 26;
-  if (height < 740) return 38;
-  return 46;
+  if (height < 680) return 36;
+  if (height < 740) return 44;
+  return 52;
 }
 
 /** Alto que hay que descontar de la carátula: bloque + hueco entre bloques. */

@@ -17,10 +17,12 @@ export function ArtworkReveal({ uri, ...props }: ArtworkRevealProps) {
   const [progress] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
+    // El padre debería pasar un key por pista/portada; esto mantiene la entrada
+    // suave si se reutiliza la instancia con otra URI.
     progress.setValue(0);
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: 260,
+      duration: 220,
       useNativeDriver: true,
     });
     animation.start();

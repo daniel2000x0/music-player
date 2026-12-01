@@ -4,27 +4,40 @@ import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useTranslation } from '@/hooks/use-translation';
+import { usePlaybackPosition } from '@/stores/playback-progress';
+import { activeLyricLine } from '@/utils/lyrics-sync';
 
 export type InlineLyricsProps = {
   /** Texto ya leído del archivo; nunca vuelve a abrir el archivo aquí. */
   lyrics: string;
   /** Alto fijo reservado por `player-layout` para no mover el resto de la UI. */
   height: number;
-  /** Líneas visibles en la vista previa; el modal sigue mostrando la letra completa. */
-  numberOfLines: number;
+  /** Duración de la pista para repartir las líneas a lo largo de la canción. */
+  duration: number;
   onPress: () => void;
 };
 
 /**
- * Vista previa de la letra entre la carátula y el título.
+ * Única línea de letra bajo la carátula.
  *
- * LÓGICA: altura fija y `numberOfLines`, sin ScrollView propio: así el bloque
- * no crece con letras largas ni roba espacio a controles/barra de progreso.
- * Un toque abre `LyricsSheet` con el texto completo.
+ * LÓGICA: muestra solo la frase activa y la reemplaza al pasar cada tramo de
+ * la canción. `adjustsFontSizeToFit` evita que una frase larga aparezca
+ * cortada con "…": se reduce el tamaño hasta caber en una sola línea. El bloque
+ * mantiene su altura fija, así que el resto del reproductor no se desplaza.
+ * Un toque abre `LyricsSheet` con la letra completa.
  */
-export function InlineLyrics({ lyrics, height, numberOfLines, onPress }: InlineLyricsProps) {
+export function InlineLyrics({
+  lyrics,
+  height,
+  duration,
+  onPress,
+}: InlineLyricsProps) {
   const theme = useTheme();
   const { tr } = useTranslation();
+  // Solo este bloque se re-renderiza con cada tick (~2/s), igual que
+  // `PlayerProgress`; la pantalla completa no se toca.
+  const position = usePlaybackPosition();
+  const line = activeLyricLine(lyrics, position, duration);
 
   return (
     <Pressable
@@ -41,9 +54,17 @@ export function InlineLyrics({ lyrics, height, numberOfLines, onPress }: InlineL
         },
       ]}>
       <View style={styles.accent} pointerEvents="none">
-        <ThemedText type="small" themeColor="textSecondary" numberOfLines={numberOfLines} style={styles.text}>
-          {lyrics}
-        </ThemedText>
+        {line ? (
+          <ThemedText
+            type="smallBold"
+            themeColor="accent"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.65}
+            style={styles.text}>
+            {line.text}
+          </ThemedText>
+        ) : null}
       </View>
     </Pressable>
   );
@@ -62,8 +83,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   text: {
-    fontSize: 13,
-    lineHeight: 17,
+    fontSize: 15,
+    lineHeight: 20,
     textAlign: 'center',
   },
 });

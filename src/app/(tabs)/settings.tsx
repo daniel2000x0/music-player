@@ -645,6 +645,37 @@ export default function SettingsScreen() {
         </View>
       </View>
 
+      {/* APOYO: bloque decorativo, sin acción implementada todavía. */}
+      <View>
+        <SectionHeader title={tr('Apoyo')} />
+
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: theme.backgroundElement },
+          ]}
+        >
+          <ThemedText type="smallBold">{tr('Apoya el proyecto')}</ThemedText>
+
+          <ThemedText type="small" themeColor="textSecondary">
+            {tr('Si te gusta Mi Música, puedes hacer un aporte voluntario para apoyar su desarrollo.')}
+          </ThemedText>
+
+          <View
+            style={[styles.supportButton, { backgroundColor: theme.accent }]}
+          >
+            <Ionicons name="heart" size={18} color={theme.accentText} />
+            <ThemedText type="smallBold" style={{ color: theme.accentText }}>
+              {tr('Apoyar el proyecto')}
+            </ThemedText>
+          </View>
+
+          <ThemedText type="small" themeColor="textSecondary">
+            {tr('Botón decorativo: todavía no realiza ninguna acción.')}
+          </ThemedText>
+        </View>
+      </View>
+
       {/* ACTUALIZACIONES */}
       <View>
         <SectionHeader title={tr('Actualizaciones')} />
@@ -672,6 +703,16 @@ const styles = StyleSheet.create({
 
   section: {
     gap: Spacing.sm,
+  },
+
+  supportButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.medium,
   },
 
   row: {

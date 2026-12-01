@@ -5,6 +5,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Radius, Scrim, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useTranslation } from '@/hooks/use-translation';
+import { stripLyricMarkers } from '@/utils/lyrics-sync';
 import type { Song } from '@/types/song';
 
 export type LyricsSheetProps = {
@@ -24,7 +25,8 @@ export type LyricsSheetProps = {
 export function LyricsSheet({ visible, song, onClose }: LyricsSheetProps) {
   const theme = useTheme();
   const { tr } = useTranslation();
-  const lyrics = song?.lyrics ?? null;
+  // Solo se ocultan tiempos/etiquetas en pantalla; `song.lyrics` queda intacto.
+  const lyrics = stripLyricMarkers(song?.lyrics);
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>

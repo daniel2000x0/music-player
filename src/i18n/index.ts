@@ -62,6 +62,13 @@ export const EN = {
   'Álbumes recientes': 'Recent albums',
   'Apariencia': 'Appearance',
   'Apariencia y administración de la biblioteca': 'Appearance and library management',
+  'Apoyo': 'Support',
+  'Apoya el proyecto': 'Support the project',
+  'Si te gusta Mi Música, puedes hacer un aporte voluntario para apoyar su desarrollo.':
+    'If you like Mi Música, you can make a voluntary contribution to support its development.',
+  'Apoyar el proyecto': 'Support the project',
+  'Botón decorativo: todavía no realiza ninguna acción.':
+    'Decorative button: it does not perform any action yet.',
   'Artista': 'Artist',
   'Artistas': 'Artists',
   'Artista (A-Z)': 'Artist (A-Z)',

@@ -42,9 +42,9 @@ describe('playerArtworkSize con letra incrustada', () => {
 
 describe('inlineLyricsBoxHeight', () => {
   it('reduce la vista previa en pantallas compactas', () => {
-    expect(inlineLyricsBoxHeight(667)).toBe(26);
-    expect(inlineLyricsBoxHeight(739)).toBe(38);
-    expect(inlineLyricsBoxHeight(740)).toBe(46);
+    expect(inlineLyricsBoxHeight(667)).toBe(36);
+    expect(inlineLyricsBoxHeight(739)).toBe(44);
+    expect(inlineLyricsBoxHeight(740)).toBe(52);
   });
 });
 

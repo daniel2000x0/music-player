@@ -30,6 +30,7 @@ import { useLibraryStore } from '@/stores/library.store';
 import { usePlaybackDuration, usePlaybackPosition } from '@/stores/playback-progress';
 import { usePlayerStore } from '@/stores/player.store';
 import { formatDuration } from '@/utils/format';
+import { parseLyricLines } from '@/utils/lyrics-sync';
 import {
   inlineLyricsBoxHeight,
   playerArtworkSize,
@@ -123,7 +124,8 @@ export default function PlayerScreen() {
     return () => animation.stop();
   }, [enter]);
 
-  const hasInlineLyrics = Boolean(currentSong?.lyrics);
+  const visibleLyricLines = currentSong?.lyrics ? parseLyricLines(currentSong.lyrics) : [];
+  const hasInlineLyrics = visibleLyricLines.length > 0;
   const artworkSize = playerArtworkSize(width, height, hasInlineLyrics);
   const contentGap = playerContentGap(height);
   const compact = height < 740;
@@ -227,14 +229,21 @@ export default function PlayerScreen() {
 
           {/* Portada protagonista, con tamaño calculado para evitar scroll. */}
           <View style={[styles.artworkHero, { width: artworkSize, height: artworkSize }]}>
-            <ArtworkReveal uri={currentSong.artwork} size={artworkSize} radius={Radius.large} elevated />
+            <ArtworkReveal
+              key={`${currentSong.id}:${currentSong.artwork ?? 'none'}`}
+              uri={currentSong.artwork}
+              size={artworkSize}
+              radius={Radius.large}
+              elevated
+            />
           </View>
 
-          {hasInlineLyrics && currentSong.lyrics ? (
+          {hasInlineLyrics && currentSong?.lyrics ? (
             <InlineLyrics
+              key={currentSong.id}
               lyrics={currentSong.lyrics}
+              duration={currentSong.duration}
               height={inlineLyricsBoxHeight(height)}
-              numberOfLines={ultraCompact ? 1 : 2}
               onPress={() => setLyricsSongId(currentSong.id)}
             />
           ) : null}

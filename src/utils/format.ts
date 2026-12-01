@@ -47,6 +47,7 @@ const SUPPORTED_FILE_FORMATS = new Set([
   'flac',
   'mp3',
   'm4a',
+  'm4b',
   'aac',
   'wav',
   'ogg',

@@ -62,6 +62,7 @@ describe('etiqueta de formato/calidad', () => {
     expect(normalizeAudioFormat('file:///music/tema.FLAC')).toBe('flac');
     expect(normalizeAudioFormat('song.MP3?x=1')).toBe('mp3');
     expect(normalizeAudioFormat('m4a')).toBe('m4a');
+    expect(normalizeAudioFormat('file:///libros/libro.M4B')).toBe('m4b');
     expect(normalizeAudioFormat('desconocido.xyz')).toBeNull();
   });
 
@@ -76,6 +77,8 @@ describe('etiqueta de formato/calidad', () => {
 
   it('muestra bitrate en formatos con pérdida', () => {
     expect(formatAudioQualityLabel({ format: 'mp3', bitrate: 320 }, 'es')).toBe('MP3 · 320 kbps');
+    expect(formatAudioQualityLabel({ format: 'm4b', bitrate: 128 }, 'es')).toBe('M4B · 128 kbps');
+    expect(describeAudioQuality('m4b', 'es')).toBe('Formato M4B');
   });
 
   it('usa el fallback de FLAC sin datos técnicos', () => {

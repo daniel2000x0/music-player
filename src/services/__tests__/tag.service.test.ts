@@ -180,6 +180,13 @@ describe('readAudioTags: reader por offsets (MP4 y FLAC)', () => {
     expect(mockedExtractMp4Tags).toHaveBeenCalledTimes(1);
   });
 
+  it('lee etiquetas MP4 de un .m4b', async () => {
+    __seedFile('file:///libros/libro.m4b', mp4Header());
+
+    await expect(readAudioTags('file:///libros/libro.m4b')).resolves.toEqual(TAGS);
+    expect(mockedExtractMp4Tags).toHaveBeenCalledTimes(1);
+  });
+
   it('pasa a extractFlacTags un reader que respeta los offsets y el tamaño', async () => {
     __seedFile('file:///music/cancion.flac', flacHeader());
     mockedExtractFlacTags.mockImplementationOnce(async (reader, size) => {
