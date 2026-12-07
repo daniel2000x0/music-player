@@ -1,4 +1,5 @@
 import { getDatabase } from '@/data/db/database';
+import { runInTransaction } from '@/data/db/transaction';
 import type { RecentEntry } from '@/types/playlist';
 
 export const HISTORY_LIMIT = 200;
@@ -7,7 +8,7 @@ export const historyRepository = {
   async record(songId: number, listenedSeconds: number, completed: boolean): Promise<void> {
     const db = await getDatabase();
     const playedAt = Date.now();
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       await db.runAsync(
         `INSERT INTO playback_history (song_id, played_at, listened_seconds, completed)
          VALUES (?, ?, ?, ?)`,

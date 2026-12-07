@@ -15,6 +15,7 @@ import {
 import { LanguagePicker } from '@/components/language-picker';
 import { ScreenShell } from '@/components/screen-shell';
 import { SectionHeader } from '@/components/section-header';
+import { TextPromptModal } from '@/components/text-prompt-modal';
 import { ThemePicker } from '@/components/theme-picker';
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
@@ -274,6 +275,14 @@ export default function SettingsScreen() {
 
   const themeMode = useSettingsStore((state) => state.theme);
   const setTheme = useSettingsStore((state) => state.setTheme);
+  const audiobookAutoDetect = useSettingsStore((state) => state.audiobookAutoDetect);
+  const setAudiobookAutoDetect = useSettingsStore((state) => state.setAudiobookAutoDetect);
+  const audiobookThresholdMinutes = useSettingsStore(
+    (state) => state.audiobookThresholdMinutes
+  );
+  const setAudiobookThresholdMinutes = useSettingsStore(
+    (state) => state.setAudiobookThresholdMinutes
+  );
   const pushNotice = useNoticeStore((state) => state.push);
 
   const handleThemeChange = useCallback(
@@ -340,8 +349,10 @@ export default function SettingsScreen() {
   );
   const hiddenCount = useLibraryStore((state) => state.hiddenCount);
   const restoreHiddenSongs = useLibraryStore((state) => state.restoreHiddenSongs);
+  const reevaluateAudiobooks = useLibraryStore((state) => state.reevaluateAudiobooks);
 
   const [working, setWorking] = useState(false);
+  const [thresholdVisible, setThresholdVisible] = useState(false);
 
   // Barrido manual de carátulas ausentes (`FASE 5.1`): revisa las pistas sin
   // portada (FLAC incluidos) y las carpetas con `cover.jpg`.
@@ -359,9 +370,11 @@ export default function SettingsScreen() {
               const message =
                 found > 0
                   ? t('artworkFound', { count: found })
-                  : report.candidates === 0
-                    ? tr('Todas las canciones ya tienen carátula o ya se revisaron.')
-                    : tr('No se encontraron carátulas nuevas en los archivos revisados.');
+                  : report.albumsRepaired > 0
+                    ? t('albumArtworkRepaired', { count: report.albumsRepaired })
+                    : report.candidates === 0
+                      ? tr('Todas las canciones ya tienen carátula o ya se revisaron.')
+                      : tr('No se encontraron carátulas nuevas en los archivos revisados.');
               Alert.alert(tr('Búsqueda terminada'), message);
             });
           },
@@ -427,11 +440,38 @@ export default function SettingsScreen() {
     );
   };
 
+  // Reevaluación manual: conserva las decisiones del usuario y vuelve a
+  // aplicar la heurística con el umbral actual.
+  const confirmReevaluateAudiobooks = () => {
+    Alert.alert(
+      tr('Reevaluar audiolibros'),
+      tr('Se volverán a detectar audiolibros con el umbral actual. Los libros que marcaste o quitaste a mano no cambian.'),
+      [
+        { text: tr('Cancelar'), style: 'cancel' },
+        {
+          text: tr('Reevaluar'),
+          onPress: () => {
+            setWorking(true);
+            void reevaluateAudiobooks().finally(() => setWorking(false));
+          },
+        },
+      ]
+    );
+  };
+
+  const handleThreshold = (value: string) => {
+    const minutes = Number.parseInt(value, 10);
+    if (Number.isFinite(minutes)) {
+      void setAudiobookThresholdMinutes(minutes);
+    }
+  };
+
   return (
-    <ScreenShell
-      title={tr('Configuración')}
-      subtitle={tr('Apariencia y administración de la biblioteca')}
-    >
+    <>
+      <ScreenShell
+        title={tr('Configuración')}
+        subtitle={tr('Apariencia y administración de la biblioteca')}
+      >
       {/* APARIENCIA */}
       <View>
         <SectionHeader title={tr('Apariencia')} />
@@ -549,6 +589,38 @@ export default function SettingsScreen() {
               </ThemedText>
             </View>
           ) : null}
+        </View>
+      </View>
+
+      {/* AUDIOLIBROS */}
+      <View>
+        <SectionHeader title={tr('Audiolibros')} />
+
+        <View style={styles.section}>
+          <ActionRow
+            icon="book-outline"
+            title={tr('Detección automática')}
+            description={tr(
+              audiobookAutoDetect
+                ? 'Activada: el escaneo marca contenido largo como audiolibro.'
+                : 'Desactivada: solo se marcan audiolibros a mano.'
+            )}
+            onPress={() => void setAudiobookAutoDetect(!audiobookAutoDetect)}
+          />
+
+          <ActionRow
+            icon="timer-outline"
+            title={`${tr('Duración mínima')}: ${audiobookThresholdMinutes} min`}
+            description={tr('Pista suelta o serie que supere este tiempo. Entre 5 y 240 minutos.')}
+            onPress={() => setThresholdVisible(true)}
+          />
+
+          <ActionRow
+            icon="refresh-outline"
+            title={tr('Reevaluar audiolibros')}
+            description={tr('Vuelve a aplicar la detección sin perder tus decisiones manuales.')}
+            onPress={confirmReevaluateAudiobooks}
+          />
         </View>
       </View>
 
@@ -685,6 +757,18 @@ export default function SettingsScreen() {
         </View>
       </View>
     </ScreenShell>
+
+      <TextPromptModal
+        visible={thresholdVisible}
+        title={tr('Duración mínima de audiolibro')}
+        placeholder={tr('Minutos (5–240)')}
+        initialValue={String(audiobookThresholdMinutes)}
+        confirmLabel={tr('Guardar')}
+        keyboardType="number-pad"
+        onConfirm={handleThreshold}
+        onClose={() => setThresholdVisible(false)}
+      />
+    </>
   );
 }
 

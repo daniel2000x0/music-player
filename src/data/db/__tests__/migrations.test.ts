@@ -42,6 +42,7 @@ const db = mockDb as unknown as SQLiteDatabase;
 const SONG_COLUMNS = [
   'is_audiobook',
   'audiobook_manual',
+  'audiobook_id',
   'track_number',
   'folder_name',
   'modification_time',
@@ -107,6 +108,21 @@ describe('migrateDatabase: base nueva', () => {
     ).toBe(true);
   });
 
+  it('crea la biblioteca de audiolibros y su progreso (V15)', async () => {
+    await migrateDatabase(db);
+
+    expect(
+      mockExecLog.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS audiobooks'))
+    ).toBe(true);
+    expect(
+      mockExecLog.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS audiobook_progress'))
+    ).toBe(true);
+    expect(mockRunLog).toContain(
+      'ALTER TABLE songs ADD COLUMN audiobook_id INTEGER REFERENCES audiobooks(id) ON DELETE SET NULL'
+    );
+    expect(mockExecLog.some((sql) => sql.includes('idx_songs_audiobook_id'))).toBe(true);
+  });
+
   it('crea los índices de fecha y disponibilidad', async () => {
     await migrateDatabase(db);
 
@@ -122,8 +138,15 @@ describe('migrateDatabase: base nueva', () => {
   it('deja PRAGMA user_version en la versión actual', async () => {
     await migrateDatabase(db);
 
-    expect(DATABASE_VERSION).toBe(13);
+    expect(DATABASE_VERSION).toBe(15);
     expect(mockExecLog).toContain(`PRAGMA user_version = ${DATABASE_VERSION}`);
+  });
+
+  it('normaliza las portadas vacías de canciones y álbumes (V14)', async () => {
+    await migrateDatabase(db);
+
+    expect(mockRunLog).toContain("UPDATE songs SET artwork_uri = NULL WHERE artwork_uri = ''");
+    expect(mockRunLog).toContain("UPDATE albums SET artwork_uri = NULL WHERE artwork_uri = ''");
   });
 });
 
@@ -133,13 +156,18 @@ describe('migrateDatabase: esquema ya migrado', () => {
     mockTables.add('error_logs');
     mockTables.add('playback_sessions');
     mockTables.add('ignored_media');
+    mockTables.add('audiobooks');
+    mockTables.add('audiobook_progress');
     for (const column of SONG_COLUMNS) {
       mockColumns.add(column);
     }
 
     await migrateDatabase(db);
 
-    expect(mockRunLog).toHaveLength(0);
+    expect(mockRunLog).toEqual([
+      "UPDATE songs SET artwork_uri = NULL WHERE artwork_uri = ''",
+      "UPDATE albums SET artwork_uri = NULL WHERE artwork_uri = ''",
+    ]);
     expect(
       mockExecLog.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS ignored_media'))
     ).toBe(false);
@@ -160,6 +188,8 @@ describe('migrateDatabase: esquema ya migrado', () => {
     expect(mockRunLog).toEqual([
       'ALTER TABLE songs ADD COLUMN has_lyrics INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE songs ADD COLUMN lyrics TEXT',
+      "UPDATE songs SET artwork_uri = NULL WHERE artwork_uri = ''",
+      "UPDATE albums SET artwork_uri = NULL WHERE artwork_uri = ''",
     ]);
   });
 });

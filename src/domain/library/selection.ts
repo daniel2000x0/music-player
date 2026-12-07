@@ -19,20 +19,18 @@ export function resolveSongsByIds(songs: readonly Song[], ids: readonly number[]
 }
 
 /**
- * Canciones de un álbum. La identidad coincide con la clave única de la
- * tabla `albums` (título + artista), así no hace falta transportar el id
- * del álbum en cada canción.
+ * Canciones de un álbum.
+ *
+ * LÓGICA: se filtra por el id real del álbum (`songs.album_id`), no por
+ * título + artista. Un disco con colaboraciones tiene artistas distintos en
+ * cada pista y antes desaparecía de su propio álbum al compararse por el
+ * artista de la tarjeta. El id es la identidad que asigna SQLite.
  */
-export function songsOfAlbum(
-  songs: readonly Song[],
-  album: Pick<Album, 'title' | 'artist'>
-): Song[] {
-  return songs.filter(
-    (song) => song.album === album.title && song.artist === album.artist
-  );
+export function songsOfAlbum(songs: readonly Song[], album: Pick<Album, 'id'>): Song[] {
+  return songs.filter((song) => song.albumId === album.id && !song.isAudiobook);
 }
 
 /** Canciones de un artista, en el orden en que ya vienen del store. */
 export function songsOfArtist(songs: readonly Song[], artist: string): Song[] {
-  return songs.filter((song) => song.artist === artist);
+  return songs.filter((song) => song.artist === artist && !song.isAudiobook);
 }

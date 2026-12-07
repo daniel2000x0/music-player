@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
+import { AudiobookPreviewModal } from '@/components/audiobook-preview-modal';
 import { EmptyState } from '@/components/empty-state';
 import { OptionSheet, type Option } from '@/components/option-sheet';
 import { PlaylistPicker } from '@/components/playlist-picker';
@@ -17,6 +18,7 @@ import { SongList } from '@/components/song-list';
 import { ThemedText } from '@/components/themed-text';
 import { ViewModePicker } from '@/components/view-mode-picker';
 import { MinTouchTarget, Radius, Spacing } from '@/constants/theme';
+import { planAudiobookBooks } from '@/domain/library/audiobooks';
 import { filterSongs } from '@/domain/library/filters';
 import { resolveSongsByIds } from '@/domain/library/selection';
 import { sortDirectionOf, sortFieldOf, sortSongs } from '@/domain/library/sorting';
@@ -73,6 +75,7 @@ export default function SongsScreen() {
   const [menuVisible, setMenuVisible] = useState(false);
   const [pickerSong, setPickerSong] = useState<Song | null>(null);
   const [pickerVisible, setPickerVisible] = useState(false);
+  const [previewVisible, setPreviewVisible] = useState(false);
 
   const { selectedIds, isActive, toggle, selectAll, clear } = useSongSelection();
   const {
@@ -172,6 +175,28 @@ export default function SongsScreen() {
     setMenuVisible(true);
   }, []);
 
+  // Vista previa de agrupación: se calcula sin tocar SQLite y solo al abrir
+  // el diálogo, para que la selección no dependa de la heurística de escaneo.
+  const selectedSongs = useMemo(
+    () => resolveSongsByIds(visibleSongs, selectedIds),
+    [visibleSongs, selectedIds]
+  );
+  const previewBooks = useMemo(
+    () => planAudiobookBooks(selectedSongs),
+    [selectedSongs]
+  );
+
+  const handleConfirmAudiobooks = useCallback(() => {
+    setPreviewVisible(false);
+    if (selectedSongs.length === 0) {
+      return;
+    }
+    void setAudiobook(
+      selectedSongs.map((song) => song.id),
+      true
+    ).finally(clear);
+  }, [clear, selectedSongs, setAudiobook]);
+
   // Elimina el lote seleccionado: abre el diálogo y, al confirmar, sale del
   // modo de selección (las pistas dejan de estar visibles).
   const handleDeleteSelected = useCallback(() => {
@@ -258,6 +283,7 @@ export default function SongsScreen() {
               count={selectedIds.length}
               onSelectAll={() => selectAll(visibleSongs)}
               onDelete={handleDeleteSelected}
+              onAudiobook={() => setPreviewVisible(true)}
               onClose={clear}
             />
           ) : visibleSongs.length > 0 ? (
@@ -367,6 +393,12 @@ export default function SongsScreen() {
         visible={pickerVisible}
         song={pickerSong}
         onClose={() => setPickerVisible(false)}
+      />
+      <AudiobookPreviewModal
+        visible={previewVisible}
+        books={previewBooks}
+        onConfirm={handleConfirmAudiobooks}
+        onClose={() => setPreviewVisible(false)}
       />
       <SongEditModal
         visible={editSong !== null}

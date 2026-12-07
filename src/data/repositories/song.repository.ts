@@ -1,5 +1,6 @@
 import { getDatabase } from '@/data/db/database';
-import { detectAudiobookSongIds } from '@/domain/library/audiobooks';
+import { runInTransaction } from '@/data/db/transaction';
+import { audiobookRepository } from '@/data/repositories/audiobook.repository';
 import { filenameFromUri } from '@/domain/library/content-key';
 import type { StoredTrack } from '@/domain/library/scan-diff';
 import type { Song, ScannedSong } from '@/types/song';
@@ -9,6 +10,8 @@ type SongRow = {
   media_id: string;
   uri: string;
   title: string;
+  album_id: number;
+  audiobook_id: number | null;
   artist: string;
   album: string;
   track_number: number | null;
@@ -29,7 +32,7 @@ type SongRow = {
 };
 
 const SELECT_SONGS = `
-  SELECT s.id, s.media_id, s.uri, s.title,
+  SELECT s.id, s.media_id, s.uri, s.title, s.album_id, s.audiobook_id,
          ar.name AS artist, al.title AS album,
          s.track_number, s.folder_name,
          s.duration, s.file_format, s.bit_depth, s.sample_rate, s.bitrate, s.has_lyrics, s.lyrics, s.artwork_uri, s.added_at,
@@ -60,9 +63,17 @@ export type StoredArtworkUri = {
   contentKey?: string | null;
 };
 
+/** Álbum con su URI de portada persistida (puede ser nula o estar rota). */
+export type StoredAlbumArtwork = {
+  id: number;
+  artworkUri: string | null;
+};
+
 function mapSong(row: SongRow): Song {
   return {
     id: row.id,
+    albumId: row.album_id,
+    audiobookId: row.audiobook_id ?? null,
     mediaId: row.media_id,
     uri: row.uri,
     title: row.title,
@@ -144,24 +155,68 @@ type AlbumCacheEntry = {
 };
 
 /**
+ * Clave de comparación de títulos. No se persiste: sirve para reconocer el
+ * mismo álbum aunque cambien mayúsculas, acentos o espacios.
+ */
+function albumTitleKey(title: string): string {
+  return title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFKC')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function albumCacheKey(title: string, folder: string | null): string {
+  return `${albumTitleKey(title)}\u0000${folder ?? ''}`;
+}
+
+async function rememberAlbum(
+  row: { id: number; artwork_uri: string | null },
+  artwork: string | null,
+  cacheKey: string,
+  cache: Map<string, AlbumCacheEntry>
+): Promise<number> {
+  // Un re-escaneo que encuentra arte completa álbumes creados sin portada.
+  if (artwork && !row.artwork_uri) {
+    const db = await getDatabase();
+    await db.runAsync('UPDATE albums SET artwork_uri = ? WHERE id = ?', artwork, row.id);
+  }
+  cache.set(cacheKey, {
+    id: row.id,
+    hasArtwork: Boolean(row.artwork_uri) || Boolean(artwork),
+  });
+  return row.id;
+}
+
+/**
  * Devuelve el ID del álbum (creándolo si no existe), memorizando por escaneo.
  *
  * RENDIMIENTO: mismo patrón que `getOrCreateArtistId`. El caché además
  * recuerda si el álbum ya tiene portada, de modo que el backfill de arte
  * (completar álbumes preexistentes sin portada) corre a lo sumo una vez por
  * álbum en todo el escaneo.
+ *
+ * IDENTIDAD: un disco con colaboraciones tiene un artista distinto en cada
+ * pista, pero sigue siendo el mismo álbum. El artista de la pista no separa
+ * el álbum: se reutiliza otra fila del mismo título cuando comparten carpeta,
+ * carátula, números de pista que no se repiten, o cuando ninguna expone
+ * carpeta (MediaStore). Con carpetas distintas y sin más evidencia se crea
+ * una fila nueva, para no mezclar álbumes homónimos (p. ej. "Part 2").
  */
 async function getOrCreateAlbumId(
   title: string,
   artistId: number,
   artwork: string | null,
   now: number,
-  cache: Map<string, AlbumCacheEntry>
+  cache: Map<string, AlbumCacheEntry>,
+  folder: string | null = null,
+  track: number | null = null
 ): Promise<number> {
-  const key = `${artistId}\u0000${title}`;
+  const key = albumCacheKey(title, folder);
   const cached = cache.get(key);
   if (cached) {
-    // Un re-escaneo que encuentra arte completa álbumes creados sin portada.
     if (artwork && !cached.hasArtwork) {
       const db = await getDatabase();
       await db.runAsync('UPDATE albums SET artwork_uri = ? WHERE id = ?', artwork, cached.id);
@@ -171,21 +226,96 @@ async function getOrCreateAlbumId(
   }
   const db = await getDatabase();
   const existing = await db.getFirstAsync<{ id: number; artwork_uri: string | null }>(
-    'SELECT id, artwork_uri FROM albums WHERE title = ? AND artist_id = ?',
+    'SELECT id, artwork_uri FROM albums WHERE title = ? COLLATE NOCASE AND artist_id = ?',
     title,
     artistId
   );
   if (existing) {
-    // Un re-escaneo que encuentra arte completa álbumes creados sin portada.
-    if (artwork && !existing.artwork_uri) {
-      await db.runAsync('UPDATE albums SET artwork_uri = ? WHERE id = ?', artwork, existing.id);
-    }
-    cache.set(key, {
-      id: existing.id,
-      hasArtwork: Boolean(existing.artwork_uri) || Boolean(artwork),
-    });
-    return existing.id;
+    return rememberAlbum(existing, artwork, key, cache);
   }
+
+  /**
+   * Misma carpeta: es la señal más fuerte de que se trata del mismo disco.
+   * Los URI de MediaStore no exponen carpeta, por eso existe el respaldo por
+   * número de pista.
+   */
+  let shared: { id: number; artwork_uri: string | null } | null = null;
+  if (folder) {
+    shared = await db.getFirstAsync<{ id: number; artwork_uri: string | null }>(
+      `SELECT al.id, al.artwork_uri
+         FROM albums al
+         JOIN songs s ON s.album_id = al.id
+        WHERE al.title = ? COLLATE NOCASE
+          AND s.folder_name = ?
+        ORDER BY al.id ASC
+        LIMIT 1`,
+      title,
+      folder
+    );
+  }
+  /**
+   * Pistas que no se repiten: un disco partido en varias filas de álbum tiene
+   * números 1..N repartidos. Dos álbumes homónimos distintos suelen tener
+   * ambos la pista 1, así que no se fusionan.
+   */
+  if (!shared && track !== null) {
+    shared = await db.getFirstAsync<{ id: number; artwork_uri: string | null }>(
+      `SELECT al.id, al.artwork_uri
+         FROM albums al
+        WHERE al.title = ? COLLATE NOCASE
+          AND EXISTS (
+            SELECT 1 FROM songs s
+             WHERE s.album_id = al.id AND s.track_number IS NOT NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM songs s
+             WHERE s.album_id = al.id AND s.track_number = ?
+          )
+        ORDER BY al.id ASC
+        LIMIT 1`,
+      title,
+      track
+    );
+  }
+  /**
+   * Sin carpeta (MediaStore) y sin número de pista: el título es la única
+   * evidencia. Se reutiliza un álbum del mismo título cuyas pistas tampoco
+   * exponen carpeta, para no crear uno por cada artista del disco.
+   */
+  if (!shared && !folder && track === null) {
+    shared = await db.getFirstAsync<{ id: number; artwork_uri: string | null }>(
+      `SELECT al.id, al.artwork_uri
+         FROM albums al
+        WHERE al.title = ? COLLATE NOCASE
+          AND NOT EXISTS (
+            SELECT 1 FROM songs s
+             WHERE s.album_id = al.id AND s.folder_name IS NOT NULL
+          )
+        ORDER BY al.id ASC
+        LIMIT 1`,
+      title
+    );
+  }
+  /**
+   * Misma carátula resuelta: el escaneo agrupa el arte por álbum lógico, así
+   * que dos pistas con el mismo título y la misma portada son el mismo disco
+   * aunque el tag de artista difiera. Es la señal que pidió el usuario:
+   * título igual + carátula igual → un solo álbum.
+   */
+  if (!shared && artwork) {
+    shared = await db.getFirstAsync<{ id: number; artwork_uri: string | null }>(
+      `SELECT id, artwork_uri FROM albums
+        WHERE title = ? COLLATE NOCASE AND artwork_uri = ?
+        ORDER BY id ASC
+        LIMIT 1`,
+      title,
+      artwork
+    );
+  }
+  if (shared) {
+    return rememberAlbum(shared, artwork, key, cache);
+  }
+
   const result = await db.runAsync(
     'INSERT INTO albums (title, artist_id, artwork_uri, created_at) VALUES (?, ?, ?, ?)',
     title,
@@ -255,7 +385,7 @@ export const songRepository = {
     const db = await getDatabase();
     const now = Date.now();
 
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       // Cachés por lote: los artistas/álbumes se repiten entre canciones, así
       // que se resuelven una sola vez (ver helpers arriba).
       const artistCache = new Map<string, number>();
@@ -269,7 +399,9 @@ export const songRepository = {
           artistId,
           item.artwork,
           now,
-          albumCache
+          albumCache,
+          item.folder,
+          item.track
         );
         rows.push({ item, artistId, albumId });
       }
@@ -353,7 +485,7 @@ export const songRepository = {
     const now = Date.now();
 
     let relocated = false;
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       const row = await db.getFirstAsync<{ id: number }>(
         'SELECT id FROM songs WHERE media_id = ?',
         oldMediaId
@@ -455,7 +587,7 @@ export const songRepository = {
     }
 
     let updated = 0;
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       for (const chunk of chunksOf(rows, ID_CHUNK_SIZE)) {
         for (const row of chunk) {
           const format = resolve(row.uri);
@@ -499,7 +631,7 @@ export const songRepository = {
     // 200 filas × 3 parámetros (id + huella) + 201 del `IN` = 601, por debajo
     // del límite de 999 variables de las compilaciones antiguas de SQLite.
     const CHUNK_SIZE = 200;
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       for (const chunk of chunksOf(updates, CHUNK_SIZE)) {
         const cases = chunk.map(() => 'WHEN ? THEN ?').join(' ');
         const placeholders = chunk.map(() => '?').join(',');
@@ -545,9 +677,10 @@ export const songRepository = {
    * Persiste el resultado del barrido de un álbum: asigna la portada hallada
    * (si la hay) y sella `artwork_checked_at` en sus pistas candidatas.
    *
-   * LÓGICA: la portada del álbum solo se completa si aún no tenía (no se pisa
-   * con la de otra pista del mismo disco). El sellado es por pista, de modo que
-   * un barrido interrumpido a mitad se reanuda donde quedó.
+   * LÓGICA: la portada del álbum solo se completa si aún no tenía o si guardó
+   * una cadena vacía; nunca pisa una portada existente. Las URIs no nulas pero
+   * rotas las repara `runArtworkBackfill` con validación de archivo. El sellado
+   * es por pista, de modo que un barrido interrumpido se reanuda donde quedó.
    */
   async applyArtworkBackfill(params: {
     songIds: number[];
@@ -560,7 +693,7 @@ export const songRepository = {
       return;
     }
     const db = await getDatabase();
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       for (const chunk of chunksOf(songIds, ID_CHUNK_SIZE)) {
         const placeholders = chunk.map(() => '?').join(',');
         if (artwork) {
@@ -581,12 +714,96 @@ export const songRepository = {
       }
       if (artwork) {
         await db.runAsync(
-          'UPDATE albums SET artwork_uri = COALESCE(artwork_uri, ?) WHERE id = ?',
+          `UPDATE albums SET artwork_uri = ?
+           WHERE id = ? AND (artwork_uri IS NULL OR artwork_uri = '')`,
           artwork,
           albumId
         );
       }
     });
+  },
+
+  /**
+   * Álbumes con al menos una pista disponible y su URI de portada actual.
+   *
+   * LÓGICA: la UI solo pinta álbumes con pistas disponibles, así que esos son
+   * los únicos que conviene validar. La URI puede ser `NULL`, una cadena vacía
+   * o una ruta que ya no existe: la validación real (existencia y firma de
+   * imagen) la hace el servicio, que es quien conoce `expo-file-system`.
+   */
+  async getStoredAlbumArtwork(): Promise<StoredAlbumArtwork[]> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{ id: number; artwork_uri: string | null }>(
+      `SELECT al.id, al.artwork_uri
+       FROM albums al
+       WHERE EXISTS (
+         SELECT 1
+         FROM songs s
+         WHERE s.album_id = al.id AND s.is_available = 1
+       )
+       ORDER BY al.id`
+    );
+    return rows.map((row) => ({ id: row.id, artworkUri: row.artwork_uri }));
+  },
+
+  /**
+   * Portadas de las pistas disponibles agrupadas por álbum, en orden estable.
+   *
+   * LÓGICA: al reparar un álbum solo se consultan los álbumes que necesitan
+   * portada (no toda la biblioteca). Se devuelven todas las candidatas del
+   * álbum para que el servicio elija la primera con firma de imagen válida; una
+   * pista concreta puede tener una URI rota aunque otra del mismo disco no.
+   */
+  async getAlbumArtworkFallbacks(albumIds: number[]): Promise<Map<number, string[]>> {
+    const result = new Map<number, string[]>();
+    if (albumIds.length === 0) {
+      return result;
+    }
+    const db = await getDatabase();
+    for (const chunk of chunksOf([...new Set(albumIds)], ID_CHUNK_SIZE)) {
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await db.getAllAsync<{ album_id: number; artwork_uri: string }>(
+        `SELECT s.album_id, s.artwork_uri
+         FROM songs s
+         WHERE s.album_id IN (${placeholders})
+           AND s.is_available = 1
+           AND s.artwork_uri IS NOT NULL
+           AND s.artwork_uri <> ''
+         ORDER BY s.album_id ASC, s.id ASC`,
+        ...chunk
+      );
+      for (const row of rows) {
+        const bucket = result.get(row.album_id);
+        if (bucket) {
+          bucket.push(row.artwork_uri);
+        } else {
+          result.set(row.album_id, [row.artwork_uri]);
+        }
+      }
+    }
+    return result;
+  },
+
+  /**
+   * Sustituye la portada de un álbum solo si sigue teniendo el valor leído.
+   *
+   * LÓGICA: `artwork_uri IS ?` compara de forma segura con `NULL` y con cadenas
+   * (incluida `''`). Si otro proceso reparó el álbum entre la lectura y la
+   * escritura, no se pisa el valor nuevo. Devuelve cuántas filas cambiaron.
+   */
+  async replaceAlbumArtwork(
+    albumId: number,
+    expected: string | null,
+    next: string | null
+  ): Promise<number> {
+    const db = await getDatabase();
+    const result = await db.runAsync(
+      'UPDATE albums SET artwork_uri = ? WHERE id = ? AND artwork_uri IS ?',
+      next,
+      albumId,
+      expected
+    );
+    return result.changes;
   },
 
   /**
@@ -620,7 +837,7 @@ export const songRepository = {
   /** Sustituye una URI de portada rota por la nueva en songs y albums. */
   async replaceArtworkUri(oldUri: string, newUri: string): Promise<void> {
     const db = await getDatabase();
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       await db.runAsync(
         'UPDATE songs SET artwork_uri = ? WHERE artwork_uri = ?',
         newUri,
@@ -637,7 +854,7 @@ export const songRepository = {
   /** Libera una URI irreparable para que un barrido posterior pueda intentarlo. */
   async clearArtworkUri(uri: string): Promise<void> {
     const db = await getDatabase();
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       await db.runAsync(
         `UPDATE songs SET artwork_uri = NULL, artwork_checked_at = NULL
          WHERE artwork_uri = ?`,
@@ -711,51 +928,20 @@ export const songRepository = {
    * Reclasifica audiolibros tras un escaneo: la heurística solo toca
    * canciones sin decisión manual del usuario (`audiobook_manual = 0`),
    * de modo que "agregar/remover como audiolibro" persiste entre escaneos.
+   * Después reconstruye los libros para enlazar `songs.audiobook_id`.
    */
-  async reclassifyAudiobooks(): Promise<void> {
-    const db = await getDatabase();
-    const rows = await db.getAllAsync<{
-      id: number;
-      album: string;
-      artist: string;
-      title: string;
-      uri: string;
-      folder: string | null;
-      duration: number;
-    }>(
-      `SELECT s.id, al.title AS album, ar.name AS artist,
-              s.title, s.uri, s.folder_name AS folder, s.duration
-       FROM songs s
-       JOIN albums al ON al.id = s.album_id
-       JOIN artists ar ON ar.id = s.artist_id
-       WHERE s.is_available = 1`
-    );
-    const detected = detectAudiobookSongIds(rows);
-    await db.runAsync('UPDATE songs SET is_audiobook = 0 WHERE audiobook_manual = 0');
-    for (const chunk of chunksOf([...detected], ID_CHUNK_SIZE)) {
-      const placeholders = chunk.map(() => '?').join(',');
-      await db.runAsync(
-        `UPDATE songs SET is_audiobook = 1
-         WHERE audiobook_manual = 0 AND id IN (${placeholders})`,
-        ...chunk
-      );
-    }
+  async reclassifyAudiobooks(
+    options: { autoDetect?: boolean; thresholdMinutes?: number; force?: boolean } = {}
+  ): Promise<void> {
+    await audiobookRepository.reclassify(options);
   },
 
-  /** Marca canciones como audiolibro (o las devuelve a Canciones). */
-  async setAudiobook(songIds: number[], isAudiobook: boolean): Promise<void> {
-    if (songIds.length === 0) {
-      return;
-    }
-    const db = await getDatabase();
-    for (const chunk of chunksOf(songIds, ID_CHUNK_SIZE)) {
-      const placeholders = chunk.map(() => '?').join(',');
-      await db.runAsync(
-        `UPDATE songs SET is_audiobook = ?, audiobook_manual = 1 WHERE id IN (${placeholders})`,
-        isAudiobook ? 1 : 0,
-        ...chunk
-      );
-    }
+  /**
+   * Marca canciones como audiolibro (o las devuelve a Canciones).
+   * Delega la creación/limpieza de libros al repositorio de audiolibros.
+   */
+  async setAudiobook(songIds: number[], isAudiobook: boolean): Promise<number[]> {
+    return audiobookRepository.setSongsAudiobook(songIds, isAudiobook);
   },
 
   /**
@@ -793,20 +979,27 @@ export const songRepository = {
 
     const album = patch.album?.trim();
     if (album) {
-      // El álbum se identifica por (título, artista): usa el artista nuevo si
-      // se está editando, o el que ya tenía la pista.
-      const resolvedArtistId =
-        artistId ??
-        (
-          await db.getFirstAsync<{ artist_id: number }>(
-            'SELECT artist_id FROM songs WHERE id = ?',
-            songId
-          )
-        )?.artist_id;
+      // El álbum se identifica por (título, artista), pero una edición manual
+      // puede reutilizar un álbum del mismo título con la misma carpeta/pista
+      // (mismo disco) en vez de crear otro por el artista de la pista.
+      const current = await db.getFirstAsync<{
+        artist_id: number;
+        folder_name: string | null;
+        track_number: number | null;
+      }>('SELECT artist_id, folder_name, track_number FROM songs WHERE id = ?', songId);
+      const resolvedArtistId = artistId ?? current?.artist_id;
       if (resolvedArtistId === undefined) {
         return;
       }
-      const albumId = await getOrCreateAlbumId(album, resolvedArtistId, null, now, albumCache);
+      const albumId = await getOrCreateAlbumId(
+        album,
+        resolvedArtistId,
+        null,
+        now,
+        albumCache,
+        current?.folder_name ?? null,
+        current?.track_number ?? null
+      );
       sets.push('album_id = ?');
       params.push(albumId);
     }
@@ -852,7 +1045,7 @@ export const songRepository = {
       albumId
     );
 
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       if (existing) {
         await db.runAsync(
           'UPDATE songs SET album_id = ?, metadata_manual = 1 WHERE album_id = ?',
@@ -888,7 +1081,7 @@ export const songRepository = {
     }
     const db = await getDatabase();
     const now = Date.now();
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       for (const chunk of chunksOf(songIds, ID_CHUNK_SIZE)) {
         const placeholders = chunk.map(() => '?').join(',');
         await db.runAsync(

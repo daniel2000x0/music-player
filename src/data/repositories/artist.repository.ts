@@ -19,7 +19,7 @@ export const artistRepository = {
              COUNT(DISTINCT s.album_id) AS album_count,
              MAX(s.last_played_at) AS last_played_at
       FROM artists ar
-      LEFT JOIN songs s ON s.artist_id = ar.id AND s.is_available = 1
+      LEFT JOIN songs s ON s.artist_id = ar.id AND s.is_available = 1 AND s.is_audiobook = 0
       GROUP BY ar.id
       HAVING song_count > 0
       ORDER BY ar.name COLLATE NOCASE ASC

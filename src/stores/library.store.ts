@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 import { albumRepository } from '@/data/repositories/album.repository';
 import { artistRepository } from '@/data/repositories/artist.repository';
+import { audiobookRepository } from '@/data/repositories/audiobook.repository';
 import { favoriteRepository } from '@/data/repositories/favorite.repository';
 import { historyRepository } from '@/data/repositories/history.repository';
 import { maintenanceRepository } from '@/data/repositories/maintenance.repository';
@@ -12,6 +13,7 @@ import {
   songsOfAlbum,
   songsOfArtist,
 } from '@/domain/library/selection';
+import { buildAudiobooks } from '@/domain/library/audiobook-library';
 import type { ScanProgress } from '@/domain/library/scan-progress';
 import { scanReportHasChanges, type ScanReport } from '@/domain/library/scan-report';
 import { tr } from '@/i18n';
@@ -31,6 +33,8 @@ import {
 } from '@/services/media.service';
 import { setPermissionSnapshot } from '@/services/capabilities';
 import { useNoticeStore } from '@/stores/notice.store';
+import { useSettingsStore } from '@/stores/settings.store';
+import type { Audiobook, AudiobookProgress } from '@/types/audiobook';
 import type { Playlist } from '@/types/playlist';
 import type { Album, Artist, Song } from '@/types/song';
 
@@ -38,6 +42,7 @@ type LibraryState = {
   songs: Song[];
   artists: Artist[];
   albums: Album[];
+  audiobooks: Audiobook[];
   playlists: Playlist[];
   favoriteIds: number[];
   recentIds: number[];
@@ -77,6 +82,15 @@ type LibraryState = {
   clearAdministrativeData: () => Promise<void>;
   /** Marca/desmarca canciones como audiolibro (decisión manual del usuario). */
   setAudiobook: (songIds: number[], isAudiobook: boolean) => Promise<void>;
+  /** Vuelve a ejecutar la detección conservando las decisiones manuales. */
+  reevaluateAudiobooks: () => Promise<void>;
+  /** Edita título, autor, narrador o serie de un libro. */
+  updateAudiobookMetadata: (
+    id: number,
+    patch: { title?: string; author?: string; narrator?: string | null; series?: string | null }
+  ) => Promise<void>;
+  /** Refleja en memoria el progreso recién guardado (sin releer SQLite). */
+  recordAudiobookProgress: (progress: AudiobookProgress) => void;
   /** Corrige título, artista y álbum de una pista (`FASE 5.2`). */
   updateSongMetadata: (
     songId: number,
@@ -103,10 +117,17 @@ let hydratePromise: Promise<void> | null = null;
 async function loadLocal(): Promise<
   Pick<
     LibraryState,
-    'songs' | 'artists' | 'albums' | 'playlists' | 'favoriteIds' | 'recentIds' | 'hiddenCount'
+    | 'songs'
+    | 'artists'
+    | 'albums'
+    | 'audiobooks'
+    | 'playlists'
+    | 'favoriteIds'
+    | 'recentIds'
+    | 'hiddenCount'
   >
 > {
-  const [songs, artists, albums, playlists, favoriteIds, recent, hiddenCount] =
+  const [songs, artists, albums, playlists, favoriteIds, recent, hiddenCount, bookRecords, bookProgress] =
     await Promise.all([
       songRepository.getAll(),
       artistRepository.getAll(),
@@ -115,11 +136,14 @@ async function loadLocal(): Promise<
       favoriteRepository.getIds(),
       historyRepository.getRecent(50),
       songRepository.countIgnored(),
+      audiobookRepository.getAll(),
+      audiobookRepository.getProgressAll(),
     ]);
   return {
     songs,
     artists,
     albums,
+    audiobooks: buildAudiobooks(bookRecords, songs, bookProgress),
     playlists,
     favoriteIds,
     recentIds: recent.map((entry) => entry.songId),
@@ -129,16 +153,25 @@ async function loadLocal(): Promise<
 
 /**
  * Recarga lo que cambia al editar o borrar pistas (`FASE 5.2`): la lista de
- * canciones y los agregados derivados (álbumes y artistas). No recarga
+ * canciones y los agregados derivados (álbumes, artistas y libros). No recarga
  * playlists ni historial, que no dependen de los metadatos.
  */
-async function reloadAfterEdit(): Promise<Pick<LibraryState, 'songs' | 'albums' | 'artists'>> {
-  const [songs, albums, artists] = await Promise.all([
+async function reloadAfterEdit(): Promise<
+  Pick<LibraryState, 'songs' | 'albums' | 'artists' | 'audiobooks'>
+> {
+  const [songs, albums, artists, bookRecords, bookProgress] = await Promise.all([
     songRepository.getAll(),
     albumRepository.getAll(),
     artistRepository.getAll(),
+    audiobookRepository.getAll(),
+    audiobookRepository.getProgressAll(),
   ]);
-  return { songs, albums, artists };
+  return {
+    songs,
+    albums,
+    artists,
+    audiobooks: buildAudiobooks(bookRecords, songs, bookProgress),
+  };
 }
 
 let scanPromise: Promise<ScanReport | null> | null = null;
@@ -167,6 +200,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   songs: [],
   artists: [],
   albums: [],
+  audiobooks: [],
   playlists: [],
   favoriteIds: [],
   recentIds: [],
@@ -193,7 +227,23 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         // La BD persistida carga primero: la biblioteca de la sesión
         // anterior aparece al instante, sin esperar el escaneo del
         // dispositivo (consulta de mediateca + portadas + upsert).
-        const [granted, local] = await Promise.all([hasAudioPermission(), loadLocal()]);
+        const [granted, loaded] = await Promise.all([hasAudioPermission(), loadLocal()]);
+        let local = loaded;
+        // Actualización desde la versión anterior: había pistas marcadas como
+        // audiolibro pero aún no existían libros. Se materializan una vez con
+        // la misma regla de agrupación; es idempotente.
+        if (
+          granted &&
+          local.audiobooks.length === 0 &&
+          local.songs.some((song) => song.isAudiobook)
+        ) {
+          try {
+            await audiobookRepository.rebuild();
+            local = await loadLocal();
+          } catch (error) {
+            logError('library-store', 'rebuild-audiobooks', error);
+          }
+        }
         setPermissionSnapshot({ mediaLibrary: granted });
         // Primera ejecución (BD vacía): no hay nada persistido que mostrar,
         // se mantiene el loader hasta que la sincronización inicial termine
@@ -249,7 +299,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     scanPromise = (async () => {
       set({ scanProgress: { phase: 'enumerate', processed: 0, total: 0 } });
       try {
-        const report = await runLibraryScan((scanProgress) => set({ scanProgress }));
+        const { audiobookAutoDetect, audiobookThresholdMinutes } =
+          useSettingsStore.getState();
+        const report = await runLibraryScan(
+          (scanProgress) => set({ scanProgress }),
+          { audiobookAutoDetect, audiobookThresholdMinutes }
+        );
         if (report) {
           set({ lastScanReport: report });
         }
@@ -274,6 +329,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       candidates: 0,
       resolved: 0,
       albums: 0,
+      albumsRepaired: 0,
       repaired: 0,
       durationMs: 0,
     };
@@ -286,7 +342,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         force: true,
         onProgress: (scanProgress) => set({ scanProgress }),
       });
-      if (report.resolved + report.repaired > 0) {
+      if (report.resolved + report.repaired + report.albumsRepaired > 0) {
         const [songs, albums] = await Promise.all([
           songRepository.getAll(),
           albumRepository.getAll(),
@@ -500,7 +556,35 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   setAudiobook: async (songIds, isAudiobook) => {
     await songRepository.setAudiobook(songIds, isAudiobook);
-    set({ songs: await songRepository.getAll() });
+    set(await reloadAfterEdit());
+  },
+
+  reevaluateAudiobooks: async () => {
+    const { audiobookThresholdMinutes } = useSettingsStore.getState();
+    await songRepository.reclassifyAudiobooks({
+      force: true,
+      thresholdMinutes: audiobookThresholdMinutes,
+    });
+    set(await reloadAfterEdit());
+  },
+
+  updateAudiobookMetadata: async (id, patch) => {
+    await audiobookRepository.updateMetadata(id, patch);
+    set({
+      audiobooks: buildAudiobooks(
+        await audiobookRepository.getAll(),
+        get().songs,
+        await audiobookRepository.getProgressAll()
+      ),
+    });
+  },
+
+  recordAudiobookProgress: (progress) => {
+    set((state) => ({
+      audiobooks: state.audiobooks.map((book) =>
+        book.id === progress.audiobookId ? { ...book, progress } : book
+      ),
+    }));
   },
 
   updateSongMetadata: async (songId, patch) => {

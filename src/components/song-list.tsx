@@ -283,14 +283,12 @@ export function SongList({
       <View style={styles.listFrame}>
         <FlatList
           ref={listRef}
-          key={mode}
+          key={`${mode}-${columns}`}
           data={songs}
           keyExtractor={keyExtractor}
           renderItem={isGrid ? renderTile : renderItem}
           numColumns={isGrid ? columns : undefined}
-          columnWrapperStyle={
-            isGrid ? { columnGap: gap, justifyContent: 'center' } : undefined
-          }
+          columnWrapperStyle={isGrid ? { columnGap: gap } : undefined}
           getItemLayout={isGrid ? undefined : getItemLayout}
           extraData={extraData}
           initialNumToRender={isGrid ? 16 : 12}

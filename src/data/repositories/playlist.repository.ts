@@ -1,4 +1,5 @@
 import { getDatabase } from '@/data/db/database';
+import { runInTransaction } from '@/data/db/transaction';
 import { songRepository } from '@/data/repositories/song.repository';
 import type { Song } from '@/types/song';
 import type { AutoPlaylistKey, Playlist } from '@/types/playlist';
@@ -19,7 +20,7 @@ async function normalizePositions(playlistId: number): Promise<void> {
     'SELECT song_id FROM playlist_songs WHERE playlist_id = ? ORDER BY position ASC',
     playlistId
   );
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     for (let position = 0; position < rows.length; position += 1) {
       await db.runAsync(
         'UPDATE playlist_songs SET position = ? WHERE playlist_id = ? AND song_id = ?',
@@ -139,7 +140,7 @@ export const playlistRepository = {
       return;
     }
     [ids[index], ids[target]] = [ids[target], ids[index]];
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       for (let position = 0; position < ids.length; position += 1) {
         await db.runAsync(
           'UPDATE playlist_songs SET position = ? WHERE playlist_id = ? AND song_id = ?',

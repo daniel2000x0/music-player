@@ -25,6 +25,14 @@ jest.mock('@/data/repositories/artist.repository', () => ({
   artistRepository: { getAll: jest.fn(async () => []) },
 }));
 
+jest.mock('@/data/repositories/audiobook.repository', () => ({
+  audiobookRepository: {
+    getAll: jest.fn(async () => []),
+    getProgressAll: jest.fn(async () => []),
+    updateMetadata: jest.fn(async () => undefined),
+  },
+}));
+
 jest.mock('@/data/repositories/favorite.repository', () => ({
   favoriteRepository: {
     getIds: jest.fn(async () => []),
@@ -74,6 +82,7 @@ jest.mock('@/services/artwork-backfill.service', () => ({
     candidates: 0,
     resolved: 0,
     albums: 0,
+    albumsRepaired: 0,
     repaired: 0,
     durationMs: 0,
   })),
@@ -110,6 +119,7 @@ type Loaded = {
   songRepo: typeof import('@/data/repositories/song.repository');
   albumRepo: typeof import('@/data/repositories/album.repository');
   artistRepo: typeof import('@/data/repositories/artist.repository');
+  audiobookRepo: typeof import('@/data/repositories/audiobook.repository');
   favoriteRepo: typeof import('@/data/repositories/favorite.repository');
   historyRepo: typeof import('@/data/repositories/history.repository');
   playlistRepo: typeof import('@/data/repositories/playlist.repository');
@@ -133,6 +143,8 @@ function loadModules(): Loaded {
     albumRepo: require('@/data/repositories/album.repository'),
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     artistRepo: require('@/data/repositories/artist.repository'),
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    audiobookRepo: require('@/data/repositories/audiobook.repository'),
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     favoriteRepo: require('@/data/repositories/favorite.repository'),
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -684,15 +696,15 @@ describe('library.store: getters y contadores locales', () => {
     expect(library().getState().getSongsByIds([2, 99, 1])).toEqual([second, first]);
   });
 
-  it('getSongsByAlbum usa la identidad título + artista del álbum', () => {
-    const first = makeSong({ id: 1, album: 'Disco', artist: 'Artista' });
-    const second = makeSong({ id: 2, album: 'Disco', artist: 'Otro' });
+  it('getSongsByAlbum usa el id del álbum, aunque cambie el artista', () => {
+    const first = makeSong({ id: 1, album: 'Disco', artist: 'Artista', albumId: 3 });
+    const second = makeSong({ id: 2, album: 'Disco', artist: 'Otro', albumId: 3 });
     library().setState({
       songs: [first, second],
       albums: [album({ id: 3, title: 'Disco', artist: 'Artista' })],
     });
 
-    expect(library().getState().getSongsByAlbum(3)).toEqual([first]);
+    expect(library().getState().getSongsByAlbum(3)).toEqual([first, second]);
     expect(library().getState().getSongsByAlbum(99)).toEqual([]);
   });
 

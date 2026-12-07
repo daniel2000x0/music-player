@@ -35,6 +35,7 @@ describe('artistRepository.getAll', () => {
     expect(sql).toContain('COUNT(DISTINCT s.album_id) AS album_count');
     expect(sql).toContain('MAX(s.last_played_at) AS last_played_at');
     expect(sql).toContain('s.is_available = 1');
+    expect(sql).toContain('s.is_audiobook = 0');
     expect(sql).toContain('GROUP BY ar.id');
     expect(sql).toContain('HAVING song_count > 0');
     expect(sql).toContain('ORDER BY ar.name COLLATE NOCASE ASC');

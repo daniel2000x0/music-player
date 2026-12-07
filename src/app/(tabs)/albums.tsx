@@ -12,7 +12,6 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
-import { AlbumCard } from '@/components/album-card';
 import { AlbumRow } from '@/components/album-row';
 import { Artwork } from '@/components/artwork';
 import { MediaTile } from '@/components/media-tile';
@@ -32,7 +31,6 @@ import {
   MiniPlayerInset,
   Radius,
   ScrollbarEdgeMargin,
-  ScrollbarGutter,
   Spacing,
 } from '@/constants/theme';
 import { sortAlbums, sortArtists } from '@/domain/library/sorting';
@@ -56,7 +54,7 @@ export default function AlbumsScreen() {
   const { tr, t } = useTranslation();
   const { mode } = useViewMode('albums');
   const scrollIndicator = useScrollIndicator();
-  const { width } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const albums = useLibraryStore((state) => state.albums);
   const artists = useLibraryStore((state) => state.artists);
   const hasPermission = useLibraryStore((state) => state.hasPermission);
@@ -114,6 +112,16 @@ export default function AlbumsScreen() {
   );
   const keyExtractor = useCallback((album: Album) => String(album.id), []);
 
+  // El botón de ordenar adapta su etiqueta al ancho: completa en pantallas
+  // anchas, corta cuando el título necesita espacio y solo icono en teléfonos
+  // estrechos. En todos los casos conserva la etiqueta accesible.
+  const sortLabel =
+    width >= 480 && fontScale < 1.25
+      ? tr('Ordenar álbumes')
+      : width >= 400 && fontScale < 1.2
+        ? tr('Ordenar')
+        : null;
+
   const header = (
     <View style={styles.header}>
       <TextInput
@@ -157,7 +165,11 @@ export default function AlbumsScreen() {
               accessibilityRole="button"
               accessibilityLabel={tr('Ordenar álbumes')}>
               <Ionicons name="swap-vertical" size={16} color={theme.text} />
-              <ThemedText type="small">{tr('Ordenar álbumes')}</ThemedText>
+              {sortLabel ? (
+                <ThemedText type="small" numberOfLines={1}>
+                  {sortLabel}
+                </ThemedText>
+              ) : null}
             </Pressable>
             <RefreshButton />
           </View>
@@ -189,30 +201,19 @@ export default function AlbumsScreen() {
               keyExtractor={keyExtractor}
               numColumns={grid.isGrid ? grid.columns : 1}
               columnWrapperStyle={
-                grid.isGrid
-                  ? { columnGap: grid.gap, justifyContent: 'center' }
-                  : undefined
+                grid.isGrid ? { columnGap: grid.gap } : undefined
               }
-              key={`${mode}-${grid.tileWidth}`}
+              key={`${mode}-${grid.columns}-${grid.tileWidth}`}
               renderItem={({ item }) => {
                 if (!grid.isGrid) {
                   return <AlbumRow album={item} onPress={() => handleAlbumPress(item.id)} />;
                 }
-                if (grid.variant === 'icon') {
-                  return (
-                    <MediaTile
-                      width={grid.tileWidth}
-                      variant="icon"
-                      artworkUri={item.artwork}
-                      title={item.title}
-                      onPress={() => handleAlbumPress(item.id)}
-                    />
-                  );
-                }
                 return (
-                  <AlbumCard
-                    album={item}
+                  <MediaTile
                     width={grid.tileWidth}
+                    variant="icon"
+                    artworkUri={item.artwork}
+                    title={item.title}
                     onPress={() => handleAlbumPress(item.id)}
                   />
                 );
@@ -236,7 +237,7 @@ export default function AlbumsScreen() {
                           }
                           style={styles.artist}>
                           <Artwork size={68} radius={Radius.pill} />
-                          <ThemedText type="smallBold" numberOfLines={1} style={styles.artistName}>
+                          <ThemedText type="smallBold" numberOfLines={2} style={styles.artistName}>
                             {artist.name}
                           </ThemedText>
                           <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
@@ -299,16 +300,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.sm,
     paddingBottom: Spacing.sm,
-    paddingRight: ScrollbarGutter,
   },
   search: {
     flex: 1,
-    height: 44,
+    minWidth: 0,
+    // `minHeight` (no `height`): con la fuente ampliada de Android el campo
+    // crece en vez de recortar el texto.
+    minHeight: MinTouchTarget,
     borderRadius: Radius.medium,
     paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm,
     fontSize: 15,
   },
   sortButton: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -319,6 +324,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.pill,
   },
   actions: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,

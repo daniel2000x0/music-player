@@ -74,6 +74,7 @@ function songRow(id: number): Row {
     media_id: `m-${id}`,
     uri: `file:///music/m-${id}.mp3`,
     title: `Título ${id}`,
+    album_id: 1,
     artist: 'Artista',
     album: 'Álbum',
     track_number: null,
@@ -162,6 +163,41 @@ describe('songRepository.upsertBatch', () => {
     expect(mockRunLog.filter((entry) => entry.sql.includes('INSERT INTO albums'))).toHaveLength(1);
   });
 
+  it('reutiliza el álbum con la misma carpeta aunque cambie el artista', async () => {
+    mockFirstHandler = (sql) =>
+      sql.includes('FROM albums') && sql.includes('JOIN songs')
+        ? { id: 7, artwork_uri: null }
+        : null;
+
+    await songRepository.upsertBatch([
+      { ...scanned('m-1'), artist: 'Ana' },
+      { ...scanned('m-2'), artist: 'Beto' },
+    ]);
+
+    const insert = mockRunLog.find((entry) => entry.sql.includes('INSERT INTO songs'));
+    // 20 parámetros por pista; album_id es el quinto de cada bloque.
+    expect(insert?.params[4]).toBe(7);
+    expect(insert?.params[24]).toBe(7);
+  });
+
+  it('crea un álbum nuevo si el título coincide pero la carpeta es distinta', async () => {
+    mockFirstHandler = (sql, params) =>
+      sql.includes('FROM albums') && sql.includes('JOIN songs') && params[1] === 'Music/A'
+        ? { id: 7, artwork_uri: null }
+        : null;
+
+    await songRepository.upsertBatch([
+      { ...scanned('m-1'), artist: 'Ana', folder: 'Music/A' },
+      { ...scanned('m-2'), artist: 'Beto', folder: 'Music/B' },
+    ]);
+
+    // Una pista reutiliza el álbum de su carpeta y la otra crea uno nuevo.
+    const insert = mockRunLog.find((entry) => entry.sql.includes('INSERT INTO songs'));
+    expect(insert?.params[4]).toBe(7);
+    expect(insert?.params[24]).not.toBe(7);
+    expect(mockRunLog.filter((entry) => entry.sql.includes('INSERT INTO albums'))).toHaveLength(1);
+  });
+
   it('protege los metadatos editados a mano al reescribir (FASE 5.2)', async () => {
     await songRepository.upsertBatch([scanned('m-1')]);
 
@@ -210,7 +246,7 @@ describe('songRepository.setAudiobook', () => {
     );
     expect(updates).toHaveLength(3);
     expect(updates[0].params[0]).toBe(1);
-    expect(updates.map((entry) => entry.params.length)).toEqual([501, 501, 201]);
+    expect(updates.map((entry) => entry.params.length)).toEqual([500, 500, 200]);
   });
 });
 
@@ -404,6 +440,7 @@ describe('songRepository.applyArtworkBackfill', () => {
     );
     expect(songUpdate?.params).toEqual(['file:///cache/art.jpg', 500, 1, 2]);
     const albumUpdate = mockRunLog.find((entry) => entry.sql.includes('UPDATE albums'));
+    expect(albumUpdate?.sql).toContain('artwork_uri IS NULL OR artwork_uri =');
     expect(albumUpdate?.params).toEqual(['file:///cache/art.jpg', 9]);
   });
 
@@ -453,7 +490,9 @@ describe('songRepository.updateSongMetadata', () => {
 
   it('sin artista usa el de la pista para resolver el álbum', async () => {
     mockFirstHandler = (sql) =>
-      sql.includes('artist_id FROM songs') ? { artist_id: 5 } : null;
+      sql.includes('FROM songs WHERE id = ?')
+        ? { artist_id: 5, folder_name: null, track_number: null }
+        : null;
 
     await songRepository.updateSongMetadata(9, { album: 'Disco' });
 
@@ -604,6 +643,67 @@ describe('songRepository.ignored media', () => {
 });
 
 describe('songRepository.artwork persistente', () => {
+  it('devuelve los álbumes con pistas disponibles y su portada actual', async () => {
+    mockAllHandler = () => [
+      { id: 1, artwork_uri: null },
+      { id: 2, artwork_uri: 'file:///documents/artwork/a.jpg' },
+      { id: 3, artwork_uri: '' },
+    ];
+
+    await expect(songRepository.getStoredAlbumArtwork()).resolves.toEqual([
+      { id: 1, artworkUri: null },
+      { id: 2, artworkUri: 'file:///documents/artwork/a.jpg' },
+      { id: 3, artworkUri: '' },
+    ]);
+    const sql = mockDb.getAllAsync.mock.calls[0][0] as string;
+    expect(sql).toContain('FROM albums al');
+    expect(sql).toContain('s.is_available = 1');
+  });
+
+  it('agrupa las portadas de las pistas por álbum en orden estable', async () => {
+    mockAllHandler = () => [
+      { album_id: 1, artwork_uri: 'file:///a.jpg' },
+      { album_id: 1, artwork_uri: 'file:///b.jpg' },
+      { album_id: 2, artwork_uri: 'file:///c.jpg' },
+    ];
+
+    const fallbacks = await songRepository.getAlbumArtworkFallbacks([1, 2, 2]);
+
+    expect([...fallbacks.entries()]).toEqual([
+      [1, ['file:///a.jpg', 'file:///b.jpg']],
+      [2, ['file:///c.jpg']],
+    ]);
+    const sql = mockDb.getAllAsync.mock.calls[0][0] as string;
+    expect(sql).toContain('s.artwork_uri IS NOT NULL');
+    expect(sql).toContain("s.artwork_uri <> ''");
+    expect(sql).toContain('ORDER BY s.album_id ASC, s.id ASC');
+    // Los ids repetidos se deduplican antes de consultar.
+    expect(mockDb.getAllAsync.mock.calls[0].slice(1)).toEqual([1, 2]);
+  });
+
+  it('no consulta fallbacks sin álbumes', async () => {
+    await expect(songRepository.getAlbumArtworkFallbacks([])).resolves.toEqual(new Map());
+    expect(mockDb.getAllAsync).not.toHaveBeenCalled();
+  });
+
+  it('reemplaza la portada del álbum solo si conserva el valor leído', async () => {
+    await expect(
+      songRepository.replaceAlbumArtwork(7, 'file:///rota.jpg', 'file:///nueva.jpg')
+    ).resolves.toBe(1);
+
+    const update = mockRunLog.find((entry) => entry.sql.startsWith('UPDATE albums'));
+    expect(update?.sql).toBe(
+      'UPDATE albums SET artwork_uri = ? WHERE id = ? AND artwork_uri IS ?'
+    );
+    expect(update?.params).toEqual(['file:///nueva.jpg', 7, 'file:///rota.jpg']);
+  });
+
+  it('acepta NULL como valor esperado al completar un álbum vacío', async () => {
+    await songRepository.replaceAlbumArtwork(8, null, 'file:///nueva.jpg');
+
+    expect(mockRunLog[0].params).toEqual(['file:///nueva.jpg', 8, null]);
+  });
+
   it('devuelve las URIs guardadas de las pistas disponibles', async () => {
     mockAllHandler = () => [
       {

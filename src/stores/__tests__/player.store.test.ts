@@ -922,6 +922,8 @@ describe('player.store: hydrateSession', () => {
       viewModes: {},
       songView: 'all',
       sortModes: { songs: 'title-asc', albums: 'title-asc', playlists: 'created-desc' },
+      audiobookAutoDetect: true,
+      audiobookThresholdMinutes: 20,
     });
 
     await player().getState().hydrateSession();

@@ -78,11 +78,12 @@ describe('describeScanProgress', () => {
 });
 
 describe('scanReportHasChanges', () => {
-  it('solo cuenta altas, cambios y ausencias', () => {
+  it('solo cuenta altas, cambios, ausencias y portadas reparadas', () => {
     expect(scanReportHasChanges(report())).toBe(false);
     expect(scanReportHasChanges(report({ added: 1 }))).toBe(true);
     expect(scanReportHasChanges(report({ updated: 1 }))).toBe(true);
     expect(scanReportHasChanges(report({ missing: 1 }))).toBe(true);
+    expect(scanReportHasChanges(report({ artworkRepairs: 1 }))).toBe(true);
     expect(scanReportHasChanges(report({ skipped: 1 }))).toBe(false);
   });
 });
@@ -103,6 +104,12 @@ describe('describeScanReport', () => {
   it('incluye pistas ilegibles sin confundirlas con cambios', () => {
     expect(describeScanReport(report({ skipped: 1, durationMs: 2_000 }))).toBe(
       'sin cambios · 1 ilegible · 2 s'
+    );
+  });
+
+  it('muestra las portadas reparadas aunque no haya altas ni ausencias', () => {
+    expect(describeScanReport(report({ artworkRepairs: 2, durationMs: 1_000 }))).toBe(
+      '2 portadas actualizadas · 1 s'
     );
   });
 });

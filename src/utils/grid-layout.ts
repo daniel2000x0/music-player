@@ -32,6 +32,46 @@ const MIN_ICON_TILE = 48;
 const MIN_BLOCK_TILE = 120;
 
 /**
+ * Ancho objetivo de una celda de rejilla. Cuando sobra ancho se añaden
+ * columnas en lugar de estirar las tarjetas: una tablet no debe mostrar tres
+ * portadas gigantes.
+ */
+const TARGET_ICON_TILE = 104;
+const TARGET_COMPACT_TILE = 84;
+
+/** Tope de columnas por modo para que la celda siga siendo legible. */
+const MAX_COLUMNS: Record<ViewMode, number> = {
+  list: 1,
+  compact: 7,
+  smallIcons: 6,
+};
+
+/** Ancho máximo de una celda antes de preferir una columna adicional. */
+const MAX_TILE = 160;
+
+/**
+ * Columnas efectivas para el ancho disponible.
+ *
+ * LÓGICA: `VIEW_MODE_COLUMNS` es el mínimo del modo (3 o 4). El ancho se
+ * reparte en el número de columnas que acerque cada celda a su tamaño
+ * objetivo, sin bajar del mínimo ni superar el máximo. La última condición
+ * evita celdas desproporcionadas si en el futuro crece `MaxContentWidth`.
+ */
+function countColumns(mode: ViewMode, usable: number, gap: number): number {
+  if (mode === 'list') {
+    return 1;
+  }
+  const base = VIEW_MODE_COLUMNS[mode];
+  const max = MAX_COLUMNS[mode];
+  const target = mode === 'compact' ? TARGET_COMPACT_TILE : TARGET_ICON_TILE;
+  let columns = Math.max(base, Math.min(max, Math.round(usable / target) || base));
+  while (columns < max && (usable - gap * (columns - 1)) / columns > MAX_TILE) {
+    columns += 1;
+  }
+  return columns;
+}
+
+/**
  * Calcula columnas, ancho de celda y paddings simétricos.
  *
  * LÓGICA: el marco útil es `min(windowWidth, MaxContentWidth)` menos el
@@ -40,7 +80,6 @@ const MIN_BLOCK_TILE = 120;
  * `floor`/`ceil`, así la diferencia nunca supera 1 px y la suma es exacta.
  */
 export function getGridMetrics(mode: ViewMode, windowWidth: number): GridMetrics {
-  const columns = VIEW_MODE_COLUMNS[mode];
   const isGrid = mode !== 'list';
   const variant: GridMetrics['variant'] = isIconGrid(mode) ? 'icon' : 'block';
 
@@ -48,9 +87,10 @@ export function getGridMetrics(mode: ViewMode, windowWidth: number): GridMetrics
   const inset = Spacing.xl;
   const usable = Math.max(0, frame - inset * 2);
 
-  // En pantallas estrechas se reduce el hueco para que la rejilla de 3
-  // columnas siga respirando sin bajar de un tamaño táctil razonable.
-  const gap = columns >= 3 && windowWidth < 360 ? Spacing.sm : Spacing.lg;
+  // En pantallas estrechas se reduce el hueco para que las columnas sigan
+  // respirando sin bajar de un tamaño táctil razonable.
+  const gap = isGrid && windowWidth < 360 ? Spacing.sm : Spacing.lg;
+  const columns = countColumns(mode, usable, gap);
   const minTile = variant === 'icon' ? MIN_ICON_TILE : MIN_BLOCK_TILE;
 
   const raw = columns > 0 ? (usable - gap * (columns - 1)) / columns : usable;

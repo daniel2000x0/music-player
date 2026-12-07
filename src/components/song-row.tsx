@@ -179,6 +179,17 @@ export const SongRow = memo(function SongRow({
             bitrate={song.bitrate}
             hasLyrics={song.hasLyrics}
           />
+          {song.isAudiobook ? (
+            <View
+              style={[
+                styles.audiobookBadge,
+                { borderColor: theme.accent, backgroundColor: theme.backgroundElement },
+              ]}>
+              <ThemedText type="small" style={[styles.badgeText, { color: theme.accent }]}>
+                {tr('Audiolibro')}
+              </ThemedText>
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -264,6 +275,17 @@ const styles = StyleSheet.create({
     minWidth: 36,
     textAlign: 'left',
     fontVariant: ['tabular-nums'],
+  },
+  audiobookBadge: {
+    height: 18,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.xs,
+    borderRadius: Radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  badgeText: {
+    fontSize: 10,
+    lineHeight: 14,
   },
   action: {
     minWidth: MinTouchTarget,

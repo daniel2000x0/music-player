@@ -30,7 +30,6 @@ import {
   ScrollbarEdgeMargin,
   Spacing,
 } from '@/constants/theme';
-import { collectAudiobooks, type Audiobook } from '@/domain/library/audiobooks';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useScrollIndicator } from '@/hooks/use-scroll-indicator';
 import { useTheme } from '@/hooks/use-theme';
@@ -38,6 +37,7 @@ import { useTranslation } from '@/hooks/use-translation';
 import { useViewMode } from '@/hooks/use-view-mode';
 import { useLibraryStore } from '@/stores/library.store';
 import { usePlayerStore } from '@/stores/player.store';
+import type { Audiobook } from '@/types/audiobook';
 import { collectInitials, initialKey } from '@/utils/alphabet';
 import { formatDuration } from '@/utils/format';
 import { getGridMetrics } from '@/utils/grid-layout';
@@ -61,14 +61,22 @@ const BookRow = memo(function BookRow({
   onOptions: (book: Audiobook) => void;
 }) {
   const theme = useTheme();
-  const { t } = useTranslation();
+  const { t, tr } = useTranslation();
+  const progress = book.progress;
+  const resumeChapter =
+    progress !== null && !progress.completed && progress.songId !== null
+      ? book.chapters.find((chapter) => chapter.id === progress.songId)
+      : undefined;
+  const hasProgress = resumeChapter !== undefined && (progress?.positionSeconds ?? 0) > 2;
   return (
     <Pressable
-      onPress={() => book.albumId !== null && router.push(`/album/${book.albumId}`)}
+      onPress={() =>
+        router.push({ pathname: '/audiobook/[id]', params: { id: String(book.id) } })
+      }
       style={({ pressed }) => [styles.book, pressed && styles.pressed]}
       accessibilityRole="button"
       accessibilityLabel={t('openAudiobook', { title: book.title, author: book.author })}>
-      <Artwork uri={book.chapters[0]?.artwork ?? null} size={56} radius={Radius.small} />
+      <Artwork uri={book.artwork} size={56} radius={Radius.small} />
 
       <View style={styles.bookInfo}>
         <ThemedText type="smallBold" numberOfLines={1}>
@@ -77,8 +85,10 @@ const BookRow = memo(function BookRow({
         <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
           {book.author}
         </ThemedText>
-        <ThemedText type="small" themeColor="textSecondary">
-          {t('chapters', { count: book.chapters.length })} · {formatDuration(book.totalDuration)}
+        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+          {hasProgress && resumeChapter
+            ? `${tr('Continuar')}: ${resumeChapter.title}`
+            : `${t('chapters', { count: book.chapters.length })} · ${formatDuration(book.totalDuration)}`}
         </ThemedText>
       </View>
 
@@ -110,8 +120,8 @@ export default function AudiobooksScreen() {
   const { mode } = useViewMode('audiobooks');
   const { width } = useWindowDimensions();
   const scrollIndicator = useScrollIndicator();
+  const books = useLibraryStore((state) => state.audiobooks);
   const songs = useLibraryStore((state) => state.songs);
-  const albums = useLibraryStore((state) => state.albums);
   const hasPermission = useLibraryStore((state) => state.hasPermission);
   const isLoading = useLibraryStore((state) => state.isLoading);
   const isScanning = useLibraryStore((state) => state.isScanning);
@@ -120,11 +130,10 @@ export default function AudiobooksScreen() {
   const requestAccess = useLibraryStore((state) => state.requestAccess);
   const setAudiobook = useLibraryStore((state) => state.setAudiobook);
   const play = usePlayerStore((state) => state.play);
+  const seek = usePlayerStore((state) => state.seek);
 
   const [query, setQuery] = useState('');
   const [optionsBook, setOptionsBook] = useState<Audiobook | null>(null);
-
-  const books = useMemo(() => collectAudiobooks(songs, albums), [songs, albums]);
 
   // Geometría compartida con el resto de pestañas: paddings simétricos y
   // reparto del píxel suelto para que la rejilla no se desplace a un lado.
@@ -154,14 +163,22 @@ export default function AudiobooksScreen() {
 
   const handlePlay = useCallback(
     (book: Audiobook) => {
-      const first = book.chapters[0];
-      if (first) {
-        play(first, book.chapters);
+      const saved = book.progress;
+      const chapter =
+        (saved?.songId != null
+          ? book.chapters.find((item) => item.id === saved.songId)
+          : undefined) ?? book.chapters[0];
+      if (!chapter) {
+        return;
+      }
+      play(chapter, book.chapters);
+      if (saved && !saved.completed && saved.positionSeconds > 0 && saved.songId === chapter.id) {
+        seek(Math.min(saved.positionSeconds, Math.max(chapter.duration - 1, 0)));
       }
     },
-    [play]
+    [play, seek]
   );
-  const keyExtractor = useCallback((book: Audiobook) => book.key, []);
+  const keyExtractor = useCallback((book: Audiobook) => String(book.id), []);
 
   const listRef = useRef<FlatList<Audiobook>>(null);
   // Letra resaltada en el índice A–Z: da feedback tras tocar un chip.
@@ -274,11 +291,9 @@ export default function AudiobooksScreen() {
             keyExtractor={keyExtractor}
             numColumns={grid.isGrid ? grid.columns : undefined}
             columnWrapperStyle={
-              grid.isGrid
-                ? { columnGap: grid.gap, justifyContent: 'center' }
-                : undefined
+              grid.isGrid ? { columnGap: grid.gap } : undefined
             }
-            key={mode}
+            key={`${mode}-${grid.columns}`}
             renderItem={({ item }) =>
               mode === 'list' ? (
                 <BookRow book={item} onPlay={handlePlay} onOptions={setOptionsBook} />
@@ -286,11 +301,13 @@ export default function AudiobooksScreen() {
                 <MediaTile
                   width={grid.tileWidth}
                   variant={grid.variant}
-                  artworkUri={item.chapters[0]?.artwork ?? null}
+                  artworkUri={item.artwork}
                   title={item.title}
                   subtitle={`${item.author} · ${t('chapters', { count: item.chapters.length })}`}
                   accessibilityLabel={t('openAudiobook', { title: item.title, author: item.author })}
-                  onPress={() => (item.albumId !== null ? router.push(`/album/${item.albumId}`) : undefined)}
+                  onPress={() =>
+                    router.push({ pathname: '/audiobook/[id]', params: { id: String(item.id) } })
+                  }
                   onLongPress={() => setOptionsBook(item)}
                 />
               )

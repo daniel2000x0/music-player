@@ -36,7 +36,14 @@ jest.mock('@/services/artwork.service', () => ({
 }));
 
 jest.mock('@/services/artwork-backfill.service', () => ({
-  runArtworkBackfill: jest.fn(async () => undefined),
+  runArtworkBackfill: jest.fn(async () => ({
+    candidates: 0,
+    resolved: 0,
+    albums: 0,
+    albumsRepaired: 0,
+    repaired: 0,
+    durationMs: 0,
+  })),
 }));
 
 jest.mock('@/services/content-key.service', () => ({
@@ -59,6 +66,7 @@ const mockedRelocate = jest.mocked(songRepository.relocateSong);
 const mockedReplaceArtwork = jest.mocked(songRepository.replaceArtworkUri);
 const mockedRemap = jest.mocked(remapArtworkUri);
 const mockedComputeKey = jest.mocked(computeContentKey);
+const mockedBackfill = jest.mocked(runArtworkBackfill);
 
 function device(mediaId: string, modificationTime: number | null = 100): DeviceTrack {
   return { mediaId, modificationTime };
@@ -175,6 +183,25 @@ describe('runLibraryScan: incremental', () => {
     // se reparan las pistas guardadas sin portada.
     expect(runArtworkBackfill).toHaveBeenCalledTimes(1);
     expect(report).toMatchObject({ unchanged: 1, added: 0, updated: 0, missing: 0 });
+  });
+
+  it('propaga las portadas reparadas para que la UI recargue', async () => {
+    mockedEnumerate.mockResolvedValueOnce([device('igual', 100)]);
+    mockedGetScanState.mockResolvedValueOnce([
+      { mediaId: 'igual', modificationTime: 100, isAvailable: true },
+    ]);
+    mockedBackfill.mockResolvedValueOnce({
+      candidates: 1,
+      resolved: 2,
+      albums: 1,
+      albumsRepaired: 1,
+      repaired: 0,
+      durationMs: 3,
+    });
+
+    const report = await runLibraryScan();
+
+    expect(report?.artworkRepairs).toBe(3);
   });
 
   it('cae a escaneo completo si el proveedor no expone la fecha', async () => {

@@ -3,6 +3,8 @@ import type { Song } from '@/types/song';
 export function makeSong(overrides: Partial<Song> = {}): Song {
   return {
     id: 1,
+    albumId: 1,
+    audiobookId: null,
     mediaId: 'media-1',
     uri: 'file:///music/song-1.mp3',
     title: 'Canción',

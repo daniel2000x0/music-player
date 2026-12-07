@@ -232,7 +232,7 @@ export default function ArtistDetailScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={album.title}>
                       <Artwork uri={album.artwork} size={80} />
-                      <ThemedText type="small" numberOfLines={1} style={styles.albumTitle}>
+                      <ThemedText type="small" numberOfLines={2} style={styles.albumTitle}>
                         {album.title}
                       </ThemedText>
                     </Pressable>
@@ -279,11 +279,16 @@ export default function ArtistDetailScreen() {
 const styles = StyleSheet.create({
   hero: {
     flexDirection: 'row',
+    // Con 320 dp la portada de 120 px y el botón no caben en una línea; al
+    // envolver, el botón baja debajo en vez de salirse de la pantalla.
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.xl,
     paddingVertical: Spacing.sm,
   },
   playButton: {
+    flexShrink: 1,
+    maxWidth: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -299,7 +304,7 @@ const styles = StyleSheet.create({
     gap: Spacing.lg,
   },
   albumItem: {
-    width: 80,
+    width: 96,
     gap: Spacing.xs,
   },
   albumTitle: {

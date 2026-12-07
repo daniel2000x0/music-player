@@ -1,4 +1,5 @@
 import { getDatabase } from '@/data/db/database';
+import { runInTransaction } from '@/data/db/transaction';
 
 export const maintenanceRepository = {
   /**
@@ -8,7 +9,7 @@ export const maintenanceRepository = {
    */
   async clearAdministrativeData(): Promise<void> {
     const db = await getDatabase();
-    await db.withTransactionAsync(async () => {
+    await runInTransaction(db, async () => {
       await db.runAsync('DELETE FROM favorites');
       await db.runAsync('DELETE FROM playlist_songs');
       await db.runAsync('DELETE FROM playlists WHERE is_auto = 0');

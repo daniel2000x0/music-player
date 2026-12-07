@@ -531,6 +531,28 @@ export async function resolveAlbumArtwork(
 }
 
 /**
+ * Clave de agrupación de portada de un álbum lógico.
+ *
+ * LÓGICA: un disco con colaboraciones tiene artistas distintos por pista. La
+ * identidad es el título + la carpeta (cuando el URI la expone); sin carpeta
+ * (MediaStore) queda el título. El artista de la pista NUNCA separa el disco:
+ * todas sus pistas comparten una sola portada.
+ */
+function normalizeAlbumTitle(title: string): string {
+  return title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFKC')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function albumArtworkGroupKey(song: ScannedSong): string {
+  return `${normalizeAlbumTitle(song.album)}\u0000${song.folder ?? ''}`;
+}
+
+/**
  * Asigna `artwork` a las canciones escaneadas: una extracción por álbum
  * (con respaldo) propagada a todo el grupo. Muta los `ScannedSong` para
  * que el upsert persista la misma URI en songs y albums.
@@ -542,7 +564,7 @@ export async function assignAlbumArtwork(songs: ScannedSong[]): Promise<void> {
 
   const groups = new Map<string, ScannedSong[]>();
   for (const song of songs) {
-    const key = `${song.album}\u0000${song.artist}`;
+    const key = albumArtworkGroupKey(song);
     const bucket = groups.get(key);
     if (bucket) {
       bucket.push(song);

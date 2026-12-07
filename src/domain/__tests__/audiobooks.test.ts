@@ -1,8 +1,10 @@
 import {
   AUDIOBOOK_AVG_DURATION,
   AUDIOBOOK_SINGLE_DURATION,
+  audiobookBookKey,
   collectAudiobooks,
   detectAudiobookSongIds,
+  planAudiobookBooks,
   UNTITLED_AUDIOBOOK,
 } from '@/domain/library/audiobooks';
 import { UNKNOWN_ALBUM, UNKNOWN_ARTIST, UNKNOWN_AUTHOR } from '@/domain/metadata';
@@ -110,6 +112,27 @@ describe('detectAudiobookSongIds (heurística de escaneo)', () => {
     ];
     expect(detectAudiobookSongIds(songs)).toEqual(new Set([1, 2]));
   });
+
+  it('agrupa por carpeta antes que por álbum aunque el tag de álbum coincida', () => {
+    // Con la regla anterior (álbum primero) estas dos pistas de 10 min se
+    // agrupaban y calificaban como serie. Ahora son dos libros de una pista:
+    // ninguna alcanza el umbral de pista suelta.
+    const songs = [
+      makeSong({ id: 1, album: 'Historias', artist: 'Autor', folder: 'Libro A', duration: 600 }),
+      makeSong({ id: 2, album: 'Historias', artist: 'Autor', folder: 'Libro B', duration: 600 }),
+    ];
+    expect(audiobookBookKey('Historias', 'Autor', 'Libro A')).not.toBe(
+      audiobookBookKey('Historias', 'Autor', 'Libro B')
+    );
+    expect(detectAudiobookSongIds(songs)).toEqual(new Set());
+  });
+
+  it('respeta el umbral configurable de pista suelta', () => {
+    const songs = [makeSong({ id: 7, album: 'Charla', artist: 'Ponente', duration: 8 * 60 })];
+
+    expect(detectAudiobookSongIds(songs)).toEqual(new Set());
+    expect(detectAudiobookSongIds(songs, { thresholdMinutes: 5 })).toEqual(new Set([7]));
+  });
 });
 
 describe('collectAudiobooks (agrupación por marca)', () => {
@@ -214,5 +237,92 @@ describe('collectAudiobooks (agrupación por marca)', () => {
       makeSong({ id: 1, album: UNKNOWN_ALBUM, artist: 'Autor', folder: 'Download', isAudiobook: true }),
     ];
     expect(collectAudiobooks(songs, [])[0].title).toBe(UNTITLED_AUDIOBOOK);
+  });
+});
+
+describe('planAudiobookBooks (vista previa de selección)', () => {
+  it('separa cada libro de una saga aunque compartan carpeta y álbum', () => {
+    const songs = Array.from({ length: 7 }, (_, index) =>
+      makeSong({
+        id: index + 1,
+        album: 'La Saga',
+        artist: 'Autora',
+        folder: 'La Saga',
+        title: `Libro ${index + 1}`,
+        uri: `file:///libros/la-saga-${index + 1}.m4b`,
+        duration: 2 * 60 * 60,
+      })
+    );
+
+    const drafts = planAudiobookBooks(songs);
+
+    expect(drafts).toHaveLength(7);
+    expect(drafts.every((draft) => draft.chapters.length === 1)).toBe(true);
+    expect(drafts.map((draft) => draft.title)).toEqual([
+      'Libro 1',
+      'Libro 2',
+      'Libro 3',
+      'Libro 4',
+      'Libro 5',
+      'Libro 6',
+      'Libro 7',
+    ]);
+  });
+
+  it('agrupa los capítulos de un mismo libro y los ordena por pista', () => {
+    const songs = [
+      makeSong({
+        id: 1,
+        album: 'El Hobbit',
+        artist: 'Tolkien',
+        folder: 'El Hobbit',
+        title: 'Capítulo 2',
+        track: 2,
+        duration: 600,
+      }),
+      makeSong({
+        id: 2,
+        album: 'El Hobbit',
+        artist: 'Tolkien',
+        folder: 'El Hobbit',
+        title: 'Capítulo 1',
+        track: 1,
+        duration: 600,
+      }),
+    ];
+
+    const drafts = planAudiobookBooks(songs);
+
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].title).toBe('El Hobbit');
+    expect(drafts[0].chapters.map((song) => song.id)).toEqual([2, 1]);
+  });
+
+  it('trata un .m4b corto como un libro individual', () => {
+    const songs = [
+      makeSong({
+        id: 1,
+        album: 'Antología',
+        artist: 'Autor',
+        folder: 'Antología',
+        title: 'Relato corto',
+        uri: 'file:///libros/relato-corto.m4b',
+        duration: 5 * 60,
+      }),
+    ];
+
+    const drafts = planAudiobookBooks(songs);
+
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].title).toBe('Relato corto');
+  });
+
+  it('separa libros del mismo álbum con autores distintos', () => {
+    const songs = [
+      makeSong({ id: 1, album: 'Historias', artist: 'Autor A', folder: null }),
+      makeSong({ id: 2, album: 'Historias', artist: 'Autor B', folder: null }),
+    ];
+
+    expect(planAudiobookBooks(songs)).toHaveLength(2);
   });
 });

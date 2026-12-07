@@ -354,7 +354,7 @@ describe('resolveAlbumArtwork', () => {
 });
 
 describe('assignAlbumArtwork', () => {
-  it('propaga un arte por álbum y artista a todas las pistas del grupo', async () => {
+  it('propaga un arte por título de álbum a todas las pistas del grupo', async () => {
     __seedFile('file:///documents/artwork/con-arte.jpg', JPEG);
     __seedFile('file:///music/sin-arte.mp3', plainFile());
     // Los grupos sin caché sí tienen firma ID3: se extrae una sola vez por grupo.
@@ -370,18 +370,44 @@ describe('assignAlbumArtwork', () => {
 
     await assignAlbumArtwork(songs);
 
+    // El artista de la pista no separa el disco: las tres pistas de "Disco"
+    // comparten la portada aunque una sea de "Otra banda".
     expect(songs.map((song) => song.artwork)).toEqual([
       'file:///documents/artwork/con-arte.jpg',
       'file:///documents/artwork/con-arte.jpg',
-      null,
+      'file:///documents/artwork/con-arte.jpg',
       null,
     ]);
-    // Solo se extrajo una vez por grupo: los grupos sin caché no tienen arte.
-    expect(mockedExtractId3Artwork).toHaveBeenCalledTimes(2);
+    // Solo se extrajo una vez para el grupo sin caché.
+    expect(mockedExtractId3Artwork).toHaveBeenCalledTimes(1);
   });
 
   it('no hace nada con una lista vacía', async () => {
     await expect(assignAlbumArtwork([])).resolves.toBeUndefined();
+    expect(mockedExtractId3Artwork).not.toHaveBeenCalled();
+  });
+
+  it('agrupa el mismo título y carpeta aunque el artista de la pista cambie', async () => {
+    __seedFile('file:///documents/artwork/con-arte.jpg', JPEG);
+
+    const songs = [
+      {
+        ...scanned('con-arte', 'Disco', 'Banda', 'file:///music/disco/1.mp3'),
+        folder: 'Music/disco',
+      },
+      {
+        ...scanned('sin-arte', 'Disco', 'Otra banda', 'file:///music/disco/2.mp3'),
+        folder: 'Music/disco',
+      },
+    ];
+
+    await assignAlbumArtwork(songs);
+
+    expect(songs.map((song) => song.artwork)).toEqual([
+      'file:///documents/artwork/con-arte.jpg',
+      'file:///documents/artwork/con-arte.jpg',
+    ]);
+    // Una sola extracción para todo el disco lógico.
     expect(mockedExtractId3Artwork).not.toHaveBeenCalled();
   });
 });

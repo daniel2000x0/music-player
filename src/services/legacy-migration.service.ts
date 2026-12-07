@@ -1,6 +1,7 @@
 import Storage from 'expo-sqlite/kv-store';
 
 import { getDatabase } from '@/data/db/database';
+import { runInTransaction } from '@/data/db/transaction';
 
 const LEGACY_KEYS = {
   favorites: 'library.favorites',
@@ -74,7 +75,7 @@ async function runMigration(): Promise<boolean> {
   const idByMedia = new Map(songs.map((song) => [song.media_id, song.id]));
   const resolve = (mediaId: string): number | null => idByMedia.get(mediaId) ?? null;
 
-  await db.withTransactionAsync(async () => {
+  await runInTransaction(db, async () => {
     for (const mediaId of favorites) {
       const songId = resolve(mediaId);
       if (songId) {

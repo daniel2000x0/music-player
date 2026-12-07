@@ -23,6 +23,7 @@ import { useNavigationTheme } from '@/hooks/use-navigation-theme';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { useTheme } from '@/hooks/use-theme';
 import { setAppIconForTheme } from '@/services/app-icon.service';
+import { startAudiobookProgressTracking } from '@/services/audiobook-progress.service';
 import { logError } from '@/services/error-log.service';
 
 // El store nace en `dark` hasta que SQLite responde. Retener el splash evita
@@ -74,6 +75,9 @@ export default function RootLayout() {
       })
       .finally(() => SplashScreen.hide());
   }, []);
+
+  // Guarda la posición de los audiolibros para «Continuar escuchando».
+  useEffect(() => startAudiobookProgressTracking(), []);
 
   // En web, `color-scheme` alinea las barras de desplazamiento y los
   // controles del navegador con el tema elegido dentro de la app.

@@ -9,6 +9,10 @@
 export type Song = {
   /** Id interno en SQLite. */
   id: number;
+  /** Id del álbum en SQLite; identidad real aunque el artista de la pista varíe. */
+  albumId: number;
+  /** Id del libro en `audiobooks`; `null` cuando la pista no es un audiolibro. */
+  audiobookId: number | null;
   /** Id estable del asset en la mediateca del dispositivo. */
   mediaId: string;
   /** URI reproducible (file:// o content://). */

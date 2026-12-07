@@ -1,6 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 
 import { OptionSheet, type Option } from '@/components/option-sheet';
 import { ThemedText } from '@/components/themed-text';
@@ -27,8 +33,8 @@ const MODE_LABELS: Record<ViewMode, LiteralKey> = {
 /** La descripción indica el número de columnas para que no haya dudas. */
 const MODE_DESCRIPTIONS: Record<ViewMode, LiteralKey> = {
   list: 'Una fila por elemento',
-  compact: '4 columnas',
-  smallIcons: '3 columnas',
+  compact: 'Cuadrícula densa',
+  smallIcons: 'Cuadrícula amplia',
 };
 
 const MODE_ORDER: readonly ViewMode[] = ['list', 'compact', 'smallIcons'];
@@ -41,11 +47,24 @@ const MODE_ORDER: readonly ViewMode[] = ['list', 'compact', 'smallIcons'];
  * las cinco opciones quepan a 320 dp. Cada opción lleva su número de columnas
  * como descripción y el botón muestra el icono del modo activo.
  */
-export function ViewModePicker({ tab }: { tab: ViewModeTab }) {
+export function ViewModePicker({
+  tab,
+  style,
+}: {
+  tab: ViewModeTab;
+  /** Permite que el contenedor decida si el botón crece o no. */
+  style?: StyleProp<ViewStyle>;
+}) {
   const theme = useTheme();
   const { tr } = useTranslation();
   const { mode, setMode } = useViewMode(tab);
+  const { width, fontScale } = useWindowDimensions();
   const [visible, setVisible] = useState(false);
+
+  // La etiqueta necesita ~160 dp (icono + texto + chevron + paddings). En
+  // pantallas donde no cabe junto al buscador se oculta: el icono del modo
+  // activo sigue visible y el lector de pantalla anuncia su nombre.
+  const showLabel = width >= 400 && fontScale < 1.25;
 
   // Se construyen en render porque las etiquetas dependen del idioma actual.
   const options: readonly Option<ViewMode>[] = MODE_ORDER.map((value) => ({
@@ -58,14 +77,17 @@ export function ViewModePicker({ tab }: { tab: ViewModeTab }) {
     <>
       <Pressable
         onPress={() => setVisible(true)}
-        style={[styles.button, { backgroundColor: theme.backgroundElement }]}
+        style={[styles.button, style, { backgroundColor: theme.backgroundElement }]}
         accessibilityRole="button"
         accessibilityLabel={tr('Estilo de visualización')}
+        accessibilityValue={{ text: tr(MODE_LABELS[mode]) }}
         accessibilityHint={tr('Abre las opciones Lista, Compacto e Iconos pequeños')}>
         <Ionicons name={MODE_ICONS[mode]} size={16} color={theme.text} />
-        <ThemedText type="small" numberOfLines={1} style={styles.label}>
-          {tr(MODE_LABELS[mode])}
-        </ThemedText>
+        {showLabel ? (
+          <ThemedText type="small" numberOfLines={1} style={styles.label}>
+            {tr(MODE_LABELS[mode])}
+          </ThemedText>
+        ) : null}
         <Ionicons name="chevron-down" size={14} color={theme.textSecondary} />
       </Pressable>
 
@@ -83,7 +105,7 @@ export function ViewModePicker({ tab }: { tab: ViewModeTab }) {
 
 const styles = StyleSheet.create({
   button: {
-    flex: 1,
+    flexShrink: 0,
     minHeight: MinTouchTarget,
     flexDirection: 'row',
     alignItems: 'center',

@@ -81,8 +81,16 @@ async function backfillStoredContentKeys(): Promise<void> {
   }
 }
 
+export type LibraryScanOptions = {
+  /** Detección automática de audiolibros al finalizar el escaneo. */
+  audiobookAutoDetect?: boolean;
+  /** Umbral de duración (min) para la detección de audiolibros. */
+  audiobookThresholdMinutes?: number;
+};
+
 export async function runLibraryScan(
-  onProgress?: ScanProgressListener
+  onProgress?: ScanProgressListener,
+  options: LibraryScanOptions = {}
 ): Promise<ScanReport | null> {
   const startedAt = Date.now();
 
@@ -271,7 +279,10 @@ export async function runLibraryScan(
   // La heurística de audiolibros cambia si apareció, desapareció o cambió una
   // pista; con la biblioteca intacta no hace falta recorrerla otra vez.
   if (diff.added.length + diff.updated.length + diff.missing.length > 0) {
-    await songRepository.reclassifyAudiobooks();
+    await songRepository.reclassifyAudiobooks({
+      autoDetect: options.audiobookAutoDetect ?? true,
+      thresholdMinutes: options.audiobookThresholdMinutes,
+    });
   }
 
   // Backfill de formato para filas anteriores a la migración v9. Es barato y
@@ -289,10 +300,13 @@ export async function runLibraryScan(
    * `artwork_checked_at` lo limita a una vez por pista. Un fallo aquí no puede
    * tumbar el escaneo: la biblioteca ya quedó persistida.
    */
+  let artworkRepairs = 0;
   try {
-    await runArtworkBackfill({
+    const artworkReport = await runArtworkBackfill({
       onProgress: (progress) => emitProgress(onProgress, progress),
     });
+    artworkRepairs =
+      artworkReport.resolved + artworkReport.repaired + artworkReport.albumsRepaired;
   } catch (error) {
     logError('library-scan', 'artwork-backfill', error);
   }
@@ -308,6 +322,7 @@ export async function runLibraryScan(
     unchanged: diff.unchanged.length,
     missing: diff.missing.length,
     skipped,
+    artworkRepairs,
     durationMs: finishedAt - startedAt,
     finishedAt,
   };

@@ -8,6 +8,7 @@ jest.mock('@/global.css', () => ({}));
 describe('getGridMetrics', () => {
   it.each([
     ['list', 1, false, 'block'],
+    ['compact', 4, true, 'icon'],
     ['smallIcons', 3, true, 'icon'],
   ] as const)('%s usa %i columnas', (mode, columns, isGrid, variant) => {
     const metrics = getGridMetrics(mode, 390);
@@ -43,6 +44,28 @@ describe('getGridMetrics', () => {
     expect(metrics.columns).toBe(3);
     expect(metrics.gap).toBe(Spacing.sm);
     expect(metrics.paddingLeft + metrics.columns * metrics.tileWidth + metrics.gap * 2 + metrics.paddingRight).toBe(320);
+  });
+
+  it('añade columnas al crecer el ancho en lugar de estirar las celdas', () => {
+    const phone = getGridMetrics('smallIcons', 393);
+    const largePhone = getGridMetrics('smallIcons', 480);
+    const tablet = getGridMetrics('smallIcons', 800);
+
+    expect(phone.columns).toBe(3);
+    expect(largePhone.columns).toBe(4);
+    expect(tablet.columns).toBe(6);
+    // La celda crece algo, pero nunca hasta volverse una portada gigante.
+    expect(tablet.tileWidth).toBeLessThanOrEqual(160);
+  });
+
+  it('densifica la cuadrícula compacta en tablets sin pasar del máximo', () => {
+    const phone = getGridMetrics('compact', 393);
+    const tablet = getGridMetrics('compact', 800);
+
+    expect(phone.columns).toBe(4);
+    expect(tablet.columns).toBe(7);
+    // Una celda nunca queda desproporcionada aunque sobre mucho ancho.
+    expect(tablet.tileWidth).toBeLessThanOrEqual(160);
   });
 
   it('respeta el ancho máximo de contenido en pantallas anchas', () => {

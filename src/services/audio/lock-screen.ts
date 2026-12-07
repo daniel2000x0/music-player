@@ -17,8 +17,16 @@ import type { Song } from '@/types/song';
  * actualizar sus metadatos y publicar la salud de la integración.
  */
 
-/** Expo Go no aplica los config plugins ni enlaza `AudioControlsService`. */
-const IS_EXPO_GO = Constants.appOwnership === 'expo';
+/**
+ * Expo Go no aplica los config plugins ni enlaza `AudioControlsService`.
+ *
+ * LÓGICA: `appOwnership` está obsoleto y vale `null` desde SDK 52, así que
+ * solo no basta. Se replica la comprobación de `capabilities`: Expo Go y los
+ * development builds con `expo-dev-client` comparten `storeClient` y ninguno
+ * enlaza el servicio de medios del APK final.
+ */
+const IS_EXPO_GO =
+  Constants.executionEnvironment === 'storeClient' || Constants.appOwnership === 'expo';
 
 /** Botones visibles: la playlist nativa ofrece anterior/siguiente. */
 const LOCK_SCREEN_OPTIONS: AudioLockScreenOptions = {

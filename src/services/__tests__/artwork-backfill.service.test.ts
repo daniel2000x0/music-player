@@ -1,6 +1,7 @@
 import {
   songRepository,
   type ArtworkCandidate,
+  type StoredAlbumArtwork,
   type StoredArtworkUri,
 } from '@/data/repositories/song.repository';
 import type { ScanProgress } from '@/domain/library/scan-progress';
@@ -9,13 +10,20 @@ import {
   resolveAlbumArtwork,
   resolveArtworkUri,
 } from '@/services/artwork.service';
-import { repairMissingArtwork, runArtworkBackfill } from '@/services/artwork-backfill.service';
+import {
+  repairAlbumArtwork,
+  repairMissingArtwork,
+  runArtworkBackfill,
+} from '@/services/artwork-backfill.service';
 import { logError } from '@/services/error-log.service';
 
 jest.mock('@/data/repositories/song.repository', () => ({
   songRepository: {
     getArtworkCandidates: jest.fn(async () => []),
     applyArtworkBackfill: jest.fn(async () => undefined),
+    getStoredAlbumArtwork: jest.fn(async () => []),
+    getAlbumArtworkFallbacks: jest.fn(async () => new Map<number, string[]>()),
+    replaceAlbumArtwork: jest.fn(async () => 1),
     getStoredArtworkUris: jest.fn(async () => []),
     replaceArtworkUri: jest.fn(async () => undefined),
     clearArtworkUri: jest.fn(async () => undefined),
@@ -35,6 +43,9 @@ jest.mock('@/services/error-log.service', () => ({
 
 const mockedCandidates = jest.mocked(songRepository.getArtworkCandidates);
 const mockedApply = jest.mocked(songRepository.applyArtworkBackfill);
+const mockedAlbums = jest.mocked(songRepository.getStoredAlbumArtwork);
+const mockedFallbacks = jest.mocked(songRepository.getAlbumArtworkFallbacks);
+const mockedReplaceAlbum = jest.mocked(songRepository.replaceAlbumArtwork);
 const mockedStored = jest.mocked(songRepository.getStoredArtworkUris);
 const mockedReplace = jest.mocked(songRepository.replaceArtworkUri);
 const mockedClear = jest.mocked(songRepository.clearArtworkUri);
@@ -62,10 +73,17 @@ function stored(id: number, artworkUri: string): StoredArtworkUri {
   };
 }
 
+function album(id: number, artworkUri: string | null): StoredAlbumArtwork {
+  return { id, artworkUri };
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockedCandidates.mockReset();
   mockedApply.mockReset();
+  mockedAlbums.mockReset();
+  mockedFallbacks.mockReset();
+  mockedReplaceAlbum.mockReset();
   mockedStored.mockReset();
   mockedReplace.mockReset();
   mockedClear.mockReset();
@@ -74,6 +92,9 @@ beforeEach(() => {
   mockedIsUsable.mockReset();
   mockedCandidates.mockResolvedValue([]);
   mockedApply.mockResolvedValue(undefined);
+  mockedAlbums.mockResolvedValue([]);
+  mockedFallbacks.mockResolvedValue(new Map<number, string[]>());
+  mockedReplaceAlbum.mockResolvedValue(1);
   mockedStored.mockResolvedValue([]);
   mockedReplace.mockResolvedValue(undefined);
   mockedClear.mockResolvedValue(undefined);
@@ -144,13 +165,179 @@ describe('repairMissingArtwork', () => {
   });
 });
 
+describe('repairAlbumArtwork', () => {
+  it('reemplaza una portada de álbum rota por una válida de sus pistas', async () => {
+    mockedAlbums.mockResolvedValue([album(10, 'file:///documents/artwork/rota.jpg')]);
+    mockedFallbacks.mockResolvedValue(
+      new Map([[10, ['file:///documents/artwork/rota.jpg', 'file:///documents/artwork/buena.jpg']]])
+    );
+    mockedIsUsable.mockImplementation(async (uri) => uri.includes('buena'));
+
+    const report = await repairAlbumArtwork();
+
+    expect(report).toEqual({ checked: 1, repaired: 1 });
+    expect(mockedReplaceAlbum).toHaveBeenCalledWith(
+      10,
+      'file:///documents/artwork/rota.jpg',
+      'file:///documents/artwork/buena.jpg'
+    );
+  });
+
+  it('completa un álbum con portada nula o vacía', async () => {
+    mockedAlbums.mockResolvedValue([album(1, null), album(2, '')]);
+    mockedFallbacks.mockResolvedValue(
+      new Map([
+        [1, ['file:///documents/artwork/a.jpg']],
+        [2, ['file:///documents/artwork/b.jpg']],
+      ])
+    );
+
+    const report = await repairAlbumArtwork();
+
+    expect(report).toEqual({ checked: 2, repaired: 2 });
+    expect(mockedReplaceAlbum).toHaveBeenCalledWith(
+      1,
+      null,
+      'file:///documents/artwork/a.jpg'
+    );
+    expect(mockedReplaceAlbum).toHaveBeenCalledWith(2, '', 'file:///documents/artwork/b.jpg');
+  });
+
+  it('no toca una portada de álbum que todavía se puede pintar', async () => {
+    mockedAlbums.mockResolvedValue([album(10, 'file:///documents/artwork/vigente.jpg')]);
+    mockedIsUsable.mockResolvedValue(true);
+
+    const report = await repairAlbumArtwork();
+
+    expect(report).toEqual({ checked: 1, repaired: 0 });
+    expect(mockedFallbacks).not.toHaveBeenCalled();
+    expect(mockedReplaceAlbum).not.toHaveBeenCalled();
+  });
+
+  it('no borra la URI si no hay ninguna portada de pista utilizable', async () => {
+    mockedAlbums.mockResolvedValue([album(10, 'file:///documents/artwork/rota.jpg')]);
+    mockedFallbacks.mockResolvedValue(new Map([[10, ['file:///documents/artwork/otra-rota.jpg']]]));
+    mockedIsUsable.mockResolvedValue(false);
+
+    const report = await repairAlbumArtwork();
+
+    expect(report).toEqual({ checked: 1, repaired: 0 });
+    expect(mockedReplaceAlbum).not.toHaveBeenCalled();
+  });
+
+  it('prueba la siguiente pista si la primera portada está rota', async () => {
+    mockedAlbums.mockResolvedValue([album(10, 'file:///rota.jpg')]);
+    mockedFallbacks.mockResolvedValue(
+      new Map([[10, ['file:///tambien-rota.jpg', 'file:///valida.jpg']]])
+    );
+    mockedIsUsable.mockImplementation(async (uri) => uri === 'file:///valida.jpg');
+
+    await repairAlbumArtwork();
+
+    expect(mockedReplaceAlbum).toHaveBeenCalledWith(10, 'file:///rota.jpg', 'file:///valida.jpg');
+  });
+
+  it('continúa con otros álbumes si falla una escritura', async () => {
+    mockedAlbums.mockResolvedValue([album(1, null), album(2, null)]);
+    mockedFallbacks.mockResolvedValue(
+      new Map([
+        [1, ['file:///a.jpg']],
+        [2, ['file:///b.jpg']],
+      ])
+    );
+    mockedReplaceAlbum.mockRejectedValueOnce(new Error('db bloqueada')).mockResolvedValueOnce(1);
+
+    const report = await repairAlbumArtwork();
+
+    expect(report).toEqual({ checked: 2, repaired: 1 });
+    expect(mockedLogError).toHaveBeenCalledWith(
+      'artwork-backfill',
+      'repair-album',
+      expect.any(Error)
+    );
+  });
+
+  it('tolera un fallo al leer los álbumes', async () => {
+    mockedAlbums.mockRejectedValue(new Error('db bloqueada'));
+
+    await expect(repairAlbumArtwork()).resolves.toEqual({ checked: 0, repaired: 0 });
+    expect(mockedLogError).toHaveBeenCalledWith(
+      'artwork-backfill',
+      'albums-read',
+      expect.any(Error)
+    );
+  });
+});
+
 describe('runArtworkBackfill', () => {
   it('no hace nada si no hay candidatas', async () => {
     const report = await runArtworkBackfill();
 
-    expect(report).toMatchObject({ candidates: 0, resolved: 0, albums: 0 });
+    expect(report).toMatchObject({
+      candidates: 0,
+      resolved: 0,
+      albums: 0,
+      albumsRepaired: 0,
+    });
+    expect(mockedAlbums).toHaveBeenCalledTimes(1);
     expect(mockedResolve).not.toHaveBeenCalled();
     expect(mockedApply).not.toHaveBeenCalled();
+  });
+
+  it('completa álbumes con la portada que ya tienen sus pistas', async () => {
+    mockedAlbums.mockResolvedValueOnce([album(10, null)]);
+    mockedFallbacks.mockResolvedValueOnce(new Map([[10, ['file:///documents/a.jpg']]]));
+
+    const report = await runArtworkBackfill();
+
+    expect(report).toMatchObject({
+      candidates: 0,
+      resolved: 0,
+      albums: 0,
+      albumsRepaired: 1,
+    });
+    expect(mockedReplaceAlbum).toHaveBeenCalledWith(10, null, 'file:///documents/a.jpg');
+  });
+
+  it('repara el álbum roto con la portada extraída en la misma pasada', async () => {
+    mockedAlbums
+      .mockResolvedValueOnce([album(10, 'file:///rota.jpg')])
+      .mockResolvedValueOnce([album(10, 'file:///rota.jpg')]);
+    mockedFallbacks
+      .mockResolvedValueOnce(new Map([[10, []]]))
+      .mockResolvedValueOnce(new Map([[10, ['file:///nueva.jpg']]]));
+    mockedCandidates.mockResolvedValueOnce([candidate(1, 10)]);
+    mockedResolve.mockResolvedValueOnce('file:///nueva.jpg');
+    mockedIsUsable.mockImplementation(async (uri) => uri === 'file:///nueva.jpg');
+
+    const report = await runArtworkBackfill();
+
+    expect(report).toMatchObject({ resolved: 1, albums: 1, albumsRepaired: 1 });
+    expect(mockedReplaceAlbum).toHaveBeenCalledWith(
+      10,
+      'file:///rota.jpg',
+      'file:///nueva.jpg'
+    );
+  });
+
+  it('continúa el barrido si falla la lectura de álbumes', async () => {
+    mockedAlbums.mockRejectedValueOnce(new Error('db bloqueada'));
+    mockedCandidates.mockResolvedValueOnce([candidate(1, 10)]);
+    mockedResolve.mockResolvedValueOnce('file:///cache/a.jpg');
+
+    const report = await runArtworkBackfill();
+
+    expect(mockedLogError).toHaveBeenCalledWith(
+      'artwork-backfill',
+      'albums-read',
+      expect.any(Error)
+    );
+    expect(report).toMatchObject({
+      candidates: 1,
+      resolved: 1,
+      albums: 1,
+      albumsRepaired: 0,
+    });
   });
 
   it('propaga la portada del álbum a todas sus pistas', async () => {

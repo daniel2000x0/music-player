@@ -13,6 +13,8 @@ export type SelectionActionsProps = {
   onSelectAll: () => void;
   /** Elimina las pistas seleccionadas (abre el diálogo de eliminación). */
   onDelete: () => void;
+  /** Muestra la vista previa de agrupación como audiolibros. */
+  onAudiobook?: () => void;
   /** Sale del modo de selección. */
   onClose: () => void;
 };
@@ -28,6 +30,7 @@ export function SelectionActions({
   count,
   onSelectAll,
   onDelete,
+  onAudiobook,
   onClose,
 }: SelectionActionsProps) {
   const theme = useTheme();
@@ -57,6 +60,17 @@ export function SelectionActions({
         accessibilityLabel={tr('Seleccionar todo')}>
         <Ionicons name="checkmark-done-outline" size={22} color={theme.text} />
       </Pressable>
+
+      {onAudiobook ? (
+        <Pressable
+          hitSlop={8}
+          onPress={onAudiobook}
+          style={styles.icon}
+          accessibilityRole="button"
+          accessibilityLabel={tr('Agregar selección como audiolibro')}>
+          <Ionicons name="book-outline" size={21} color={theme.text} />
+        </Pressable>
+      ) : null}
 
       <Pressable
         hitSlop={8}

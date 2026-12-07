@@ -1,5 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { runInTransaction } from '@/data/db/transaction';
+
 /**
  * Migraciones incrementales de SQLite.
  *
@@ -8,7 +10,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
  * Nunca se borran datos del usuario en una migración.
  */
 
-export const DATABASE_VERSION = 13;
+export const DATABASE_VERSION = 15;
 
 const V1 = `
 CREATE TABLE IF NOT EXISTS artists (
@@ -139,6 +141,283 @@ CREATE TABLE IF NOT EXISTS ignored_media (
 );
 `;
 
+/**
+ * V15: biblioteca de audiolibros independiente de los álbumes.
+ *
+ * LÓGICA: un audiolibro es una entidad propia. `book_key` guarda la identidad
+ * de agrupación estable (carpeta primero; si no, álbum + autor) para que crear
+ * libros sea idempotente. `songs.audiobook_id` enlaza cada capítulo sin borrar
+ * su álbum/artista originales: la exclusividad se resuelve con
+ * `is_audiobook`, no eliminando metadatos. `audiobook_progress` guarda la
+ * posición de «Continuar escuchando» y se elimina con el libro.
+ */
+const V15_AUDIOBOOKS = `
+CREATE TABLE IF NOT EXISTS audiobooks (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  book_key    TEXT NOT NULL UNIQUE,
+  title       TEXT NOT NULL,
+  author      TEXT NOT NULL,
+  narrator    TEXT,
+  series      TEXT,
+  artwork_uri TEXT,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+`;
+
+const V15_PROGRESS = `
+CREATE TABLE IF NOT EXISTS audiobook_progress (
+  audiobook_id     INTEGER PRIMARY KEY REFERENCES audiobooks(id) ON DELETE CASCADE,
+  song_id          INTEGER REFERENCES songs(id) ON DELETE SET NULL,
+  position_seconds REAL NOT NULL DEFAULT 0,
+  duration_seconds REAL NOT NULL DEFAULT 0,
+  completed        INTEGER NOT NULL DEFAULT 0,
+  updated_at       INTEGER NOT NULL
+);
+`;
+
+type AlbumMergeRow = {
+  id: number;
+  title: string;
+  artist_id: number;
+  artwork_uri: string | null;
+  created_at: number;
+};
+
+type SongAlbumIdentityRow = {
+  album_id: number;
+  folder_name: string | null;
+  track_number: number | null;
+};
+
+type AlbumIdentity = {
+  id: number;
+  folders: Set<string>;
+  tracks: Set<number>;
+  hasAnyFolder: boolean;
+};
+
+/** Clave de título que ignora mayúsculas, acentos, ancho Unicode y espacios. */
+function albumTitleKey(title: string): string {
+  return title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFKC')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function hasArtwork(row: AlbumMergeRow): boolean {
+  return typeof row.artwork_uri === 'string' && row.artwork_uri.trim() !== '';
+}
+
+/**
+ * Fusiona los álbumes que en realidad son el mismo disco.
+ *
+ * CAUSA: `albums` se identifica por `(title, artist_id)` y el artista sale de
+ * cada pista. Un disco con colaboraciones (o etiquetas inconsistentes) crea
+ * una fila de álbum por artista aunque el título sea el mismo.
+ *
+ * REGLA: dentro de un grupo de títulos equivalentes se fusiona cuando:
+ * - comparten una carpeta no nula (misma ubicación del disco),
+ * - ninguna expone carpeta (MediaStore): el título es la identidad,
+ * - comparten la misma carátula persistida, o
+ * - una expone carpeta y la otra no, y sus pistas no se repiten.
+ *
+ * Las carpetas distintas entre sí no se mezclan: ahí puede haber dos discos
+ * homónimos reales. NUNCA se compara por similitud de texto: "Part 2" es otro
+ * título. Las pistas conservan su id, favoritos, playlists, historial y
+ * estadísticas; solo cambia `songs.album_id`. La portada válida se conserva en
+ * el álbum resultante y ningún archivo se borra. Es idempotente: sin
+ * duplicados no escribe nada.
+ */
+export async function mergeDuplicateAlbums(db: SQLiteDatabase): Promise<void> {
+  const albums = await db.getAllAsync<AlbumMergeRow>(
+    'SELECT id, title, artist_id, artwork_uri, created_at FROM albums'
+  );
+  if (albums.length < 2) {
+    return;
+  }
+
+  const byTitle = new Map<string, AlbumMergeRow[]>();
+  for (const album of albums) {
+    const key = albumTitleKey(album.title);
+    const bucket = byTitle.get(key);
+    if (bucket) {
+      bucket.push(album);
+    } else {
+      byTitle.set(key, [album]);
+    }
+  }
+
+  for (const group of byTitle.values()) {
+    if (group.length < 2) {
+      continue;
+    }
+
+    const rows = await db.getAllAsync<SongAlbumIdentityRow>(
+      `SELECT album_id, folder_name, track_number FROM songs
+        WHERE album_id IN (${group.map(() => '?').join(',')})`,
+      ...group.map((album) => album.id)
+    );
+
+    const identities = new Map<number, AlbumIdentity>();
+    for (const album of group) {
+      identities.set(album.id, {
+        id: album.id,
+        folders: new Set(),
+        tracks: new Set(),
+        hasAnyFolder: false,
+      });
+    }
+    for (const row of rows) {
+      const identity = identities.get(row.album_id);
+      if (!identity) {
+        continue;
+      }
+      if (row.folder_name) {
+        identity.folders.add(row.folder_name);
+        identity.hasAnyFolder = true;
+      }
+      if (row.track_number !== null) {
+        identity.tracks.add(row.track_number);
+      }
+    }
+
+    const parent = new Map<number, number>(group.map((album) => [album.id, album.id]));
+    const find = (id: number): number => {
+      let root = id;
+      while (parent.get(root) !== root) {
+        root = parent.get(root) as number;
+      }
+      while (parent.get(id) !== root) {
+        const next = parent.get(id) as number;
+        parent.set(id, root);
+        id = next;
+      }
+      return root;
+    };
+    const union = (a: number, b: number) => {
+      const rootA = find(a);
+      const rootB = find(b);
+      if (rootA !== rootB) {
+        parent.set(rootB, rootA);
+      }
+    };
+    const tracksDisjoint = (a: AlbumIdentity, b: AlbumIdentity): boolean => {
+      if (a.tracks.size === 0 || b.tracks.size === 0) {
+        return false;
+      }
+      for (const track of a.tracks) {
+        if (b.tracks.has(track)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const compatible = (a: AlbumIdentity, b: AlbumIdentity): boolean => {
+      // Sin carpeta (MediaStore), el título es la única evidencia disponible:
+      // no se crea una fila por artista aunque cambien los tags de cada pista.
+      if (!a.hasAnyFolder && !b.hasAnyFolder) {
+        return true;
+      }
+      if (a.hasAnyFolder && b.hasAnyFolder) {
+        for (const folder of a.folders) {
+          if (b.folders.has(folder)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      // Una con carpeta y otra sin ella: solo con pistas que no se repiten.
+      return tracksDisjoint(a, b);
+    };
+
+    for (let i = 0; i < group.length; i += 1) {
+      for (let j = i + 1; j < group.length; j += 1) {
+        const a = identities.get(group[i].id);
+        const b = identities.get(group[j].id);
+        if (!a || !b) {
+          continue;
+        }
+        /**
+         * Título equivalente + misma carátula persistida es evidencia directa
+         * de que es el mismo disco, aunque las rutas no expongan carpeta.
+         */
+        const sameArtwork =
+          hasArtwork(group[i]) &&
+          hasArtwork(group[j]) &&
+          group[i].artwork_uri === group[j].artwork_uri;
+        if (sameArtwork || compatible(a, b)) {
+          union(a.id, b.id);
+        }
+      }
+    }
+
+    const clusters = new Map<number, AlbumMergeRow[]>();
+    for (const album of group) {
+      const root = find(album.id);
+      const bucket = clusters.get(root);
+      if (bucket) {
+        bucket.push(album);
+      } else {
+        clusters.set(root, [album]);
+      }
+    }
+
+    const songCounts = new Map<number, number>();
+    for (const row of rows) {
+      songCounts.set(row.album_id, (songCounts.get(row.album_id) ?? 0) + 1);
+    }
+
+    for (const cluster of clusters.values()) {
+      if (cluster.length < 2) {
+        continue;
+      }
+      // Portada válida primero; luego más canciones; luego el más antiguo.
+      const ranked = [...cluster].sort((a, b) => {
+        if (hasArtwork(a) !== hasArtwork(b)) {
+          return hasArtwork(a) ? -1 : 1;
+        }
+        const countA = songCounts.get(a.id) ?? 0;
+        const countB = songCounts.get(b.id) ?? 0;
+        if (countA !== countB) {
+          return countB - countA;
+        }
+        if (a.created_at !== b.created_at) {
+          return a.created_at - b.created_at;
+        }
+        return a.id - b.id;
+      });
+      const canonical = ranked[0];
+      const duplicates = ranked.slice(1);
+      const keptArtwork = ranked.find((album) => hasArtwork(album))?.artwork_uri ?? null;
+      const duplicateIds = duplicates.map((album) => album.id);
+      const placeholders = duplicateIds.map(() => '?').join(',');
+
+      await runInTransaction(db, async () => {
+        await db.runAsync(
+          `UPDATE songs SET album_id = ? WHERE album_id IN (${placeholders})`,
+          canonical.id,
+          ...duplicateIds
+        );
+        if (keptArtwork && keptArtwork !== canonical.artwork_uri) {
+          await db.runAsync(
+            'UPDATE albums SET artwork_uri = ? WHERE id = ?',
+            keptArtwork,
+            canonical.id
+          );
+        }
+        await db.runAsync(
+          `DELETE FROM albums WHERE id IN (${placeholders})`,
+          ...duplicateIds
+        );
+      });
+    }
+  }
+}
+
 export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   /**
    * Cada paso se decide por el ESQUEMA real (tablas/columnas presentes), no
@@ -175,6 +454,19 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   // V8: pistas quitadas de la biblioteca sin borrar el archivo (`FASE 5.2`).
   if (!(await tableExists('ignored_media'))) {
     await db.execAsync(V8);
+  }
+
+  // V15: libros de audiolibros y su progreso de escucha.
+  if (!(await tableExists('audiobooks'))) {
+    await db.execAsync(V15_AUDIOBOOKS);
+  }
+  if (!(await tableExists('audiobook_progress'))) {
+    await db.execAsync(V15_PROGRESS);
+  }
+  if (!(await columnExists('songs', 'audiobook_id'))) {
+    await db.runAsync(
+      'ALTER TABLE songs ADD COLUMN audiobook_id INTEGER REFERENCES audiobooks(id) ON DELETE SET NULL'
+    );
   }
 
   if (!(await columnExists('songs', 'is_audiobook'))) {
@@ -277,12 +569,31 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   if (!(await columnExists('songs', 'lyrics'))) {
     await db.runAsync('ALTER TABLE songs ADD COLUMN lyrics TEXT');
   }
+  /**
+   * V14: normaliza portadas vacías.
+   *
+   * LÓGICA: una cadena vacía en `artwork_uri` no es una portada y hacía que las
+   * reparaciones que solo miraban `IS NULL` la ignoraran. Se convierte en
+   * `NULL` para que el álbum/pista vuelva a ser candidato. Es idempotente y no
+   * toca ninguna URI con contenido.
+   */
+  await db.runAsync("UPDATE songs SET artwork_uri = NULL WHERE artwork_uri = ''");
+  await db.runAsync("UPDATE albums SET artwork_uri = NULL WHERE artwork_uri = ''");
+
   await db.execAsync('CREATE INDEX IF NOT EXISTS idx_songs_audiobook ON songs(is_audiobook)');
+  await db.execAsync(
+    'CREATE INDEX IF NOT EXISTS idx_songs_audiobook_id ON songs(audiobook_id)'
+  );
   await db.execAsync('CREATE INDEX IF NOT EXISTS idx_songs_content_key ON songs(content_key)');
   await db.execAsync(
     'CREATE INDEX IF NOT EXISTS idx_songs_modification ON songs(modification_time)'
   );
   await db.execAsync('CREATE INDEX IF NOT EXISTS idx_songs_available ON songs(is_available)');
+
+  // Fusión idempotente de álbumes que en realidad son el mismo disco. No
+  // depende de la versión: sin duplicados no escribe nada y repara bases ya
+  // abiertas por versiones anteriores.
+  await mergeDuplicateAlbums(db);
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);
 }

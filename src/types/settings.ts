@@ -56,7 +56,23 @@ export type AppSettings = {
   songView: SongView;
   /** Orden seleccionado por pestaña; persiste entre cierres de app. */
   sortModes: SortModes;
+  /** Detección automática de audiolibros al escanear. */
+  audiobookAutoDetect: boolean;
+  /** Umbral de duración (min) para marcar una pista suelta como audiolibro. */
+  audiobookThresholdMinutes: number;
 };
+
+/** Límites del umbral configurable de audiolibros (minutos). */
+export const AUDIOBOOK_THRESHOLD_MIN = 5;
+export const AUDIOBOOK_THRESHOLD_MAX = 240;
+
+/** Normaliza el umbral al rango permitido y lo redondea a minutos enteros. */
+export function clampAudiobookThreshold(value: number): number {
+  return Math.min(
+    AUDIOBOOK_THRESHOLD_MAX,
+    Math.max(AUDIOBOOK_THRESHOLD_MIN, Math.round(value))
+  );
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
@@ -65,4 +81,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   viewModes: DEFAULT_VIEW_MODES,
   songView: 'all',
   sortModes: DEFAULT_SORT_MODES,
+  audiobookAutoDetect: true,
+  audiobookThresholdMinutes: 20,
 };

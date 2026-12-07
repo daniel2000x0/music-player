@@ -4,6 +4,7 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  useWindowDimensions,
   type RefreshControlProps,
   type StyleProp,
   type ViewStyle,
@@ -55,6 +56,10 @@ export function ScreenShell({
   const mode = useSettingsStore((state) => state.theme);
   const backdrop = themeBackdrop(mode);
   const reducedMotion = useReducedMotion();
+  const { width } = useWindowDimensions();
+  // En pantallas muy estrechas el título de 34 px no cabe junto a las
+  // acciones: se reduce un paso sin perder la jerarquía de cabecera.
+  const narrowTitle = width < 380;
 
   const content = (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -65,7 +70,7 @@ export function ScreenShell({
             type="subtitle"
             numberOfLines={1}
             accessibilityRole="header"
-            style={styles.title}>
+            style={[styles.title, narrowTitle && styles.titleNarrow]}>
             {title}
           </ThemedText>
           {subtitle ? (
@@ -155,13 +160,21 @@ const styles = StyleSheet.create({
   },
   titleBlock: {
     flex: 1,
+    // Permite que el bloque ceda ancho a las acciones en vez de empujarlas
+    // fuera de la pantalla.
+    minWidth: 0,
     gap: Spacing.xs,
   },
   title: {
     fontSize: 34,
     lineHeight: 40,
   },
+  titleNarrow: {
+    fontSize: 28,
+    lineHeight: 34,
+  },
   action: {
+    flexShrink: 0,
     alignItems: 'flex-end',
   },
   fill: {

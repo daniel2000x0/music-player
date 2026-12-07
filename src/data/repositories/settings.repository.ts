@@ -1,6 +1,7 @@
 import { getDatabase } from '@/data/db/database';
 import { isAppLanguage, DEFAULT_LANGUAGE, type AppLanguage } from '@/i18n';
 import {
+  clampAudiobookThreshold,
   DEFAULT_SETTINGS,
   DEFAULT_SORT_MODES,
   isThemeMode,
@@ -103,6 +104,15 @@ function parseSettings(value: string | null): AppSettings {
       viewModes,
       songView: isSongView(parsed.songView) ? parsed.songView : DEFAULT_SETTINGS.songView,
       sortModes: parseSortModes(parsed.sortModes),
+      audiobookAutoDetect:
+        typeof parsed.audiobookAutoDetect === 'boolean'
+          ? parsed.audiobookAutoDetect
+          : DEFAULT_SETTINGS.audiobookAutoDetect,
+      audiobookThresholdMinutes:
+        typeof parsed.audiobookThresholdMinutes === 'number' &&
+        Number.isFinite(parsed.audiobookThresholdMinutes)
+          ? clampAudiobookThreshold(parsed.audiobookThresholdMinutes)
+          : DEFAULT_SETTINGS.audiobookThresholdMinutes,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -163,6 +173,19 @@ export const settingsRepository = {
     await saveSettings({
       ...current,
       sortModes: { ...current.sortModes, [tab]: sortKey },
+    });
+  },
+
+  /** Activa/desactiva la detección automática de audiolibros al escanear. */
+  async setAudiobookAutoDetect(audiobookAutoDetect: boolean): Promise<void> {
+    await saveSettings({ ...(await getSettings()), audiobookAutoDetect });
+  },
+
+  /** Umbral de duración (min) para la detección automática de audiolibros. */
+  async setAudiobookThresholdMinutes(minutes: number): Promise<void> {
+    await saveSettings({
+      ...(await getSettings()),
+      audiobookThresholdMinutes: clampAudiobookThreshold(minutes),
     });
   },
 };

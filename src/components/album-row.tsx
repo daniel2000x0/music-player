@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Artwork } from '@/components/artwork';
 import { ThemedText } from '@/components/themed-text';
@@ -24,12 +24,16 @@ export const AlbumRow = memo(function AlbumRow({
       accessibilityLabel={album.title}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
       <Artwork uri={album.artwork} size={52} />
-      <ThemedText type="smallBold" numberOfLines={1} style={styles.title}>
-        {album.title}
-      </ThemedText>
-      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1} style={styles.artist}>
-        {album.artist} · {t('songsCount', { count: album.songCount })}
-      </ThemedText>
+      {/* Título y artista se apilan para que ambos usen el ancho restante;
+          en dos columnas cada texto se quedaba en la mitad de una fila. */}
+      <View style={styles.info}>
+        <ThemedText type="smallBold" numberOfLines={1}>
+          {album.title}
+        </ThemedText>
+        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+          {album.artist} · {t('songsCount', { count: album.songCount })}
+        </ThemedText>
+      </View>
       <ThemedText type="small" themeColor="textSecondary" style={styles.chevron}>›</ThemedText>
     </Pressable>
   );
@@ -43,7 +47,6 @@ const styles = StyleSheet.create({
     gap: Spacing.lg,
   },
   pressed: { opacity: 0.6 },
-  title: { flex: 1, minWidth: 0 },
-  artist: { flex: 1, minWidth: 0, textAlign: 'right' },
+  info: { flex: 1, minWidth: 0, gap: Spacing.xs },
   chevron: { fontSize: 20 },
 });

@@ -25,6 +25,13 @@ jest.mock('@/data/repositories/artist.repository', () => ({
   artistRepository: { getAll: jest.fn(async () => []) },
 }));
 
+jest.mock('@/data/repositories/audiobook.repository', () => ({
+  audiobookRepository: {
+    getAll: jest.fn(async () => []),
+    getProgressAll: jest.fn(async () => []),
+  },
+}));
+
 jest.mock('@/data/repositories/favorite.repository', () => ({
   favoriteRepository: { getIds: jest.fn(async () => []) },
 }));

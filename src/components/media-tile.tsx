@@ -88,7 +88,9 @@ export const MediaTile = memo(function MediaTile({
 
       <ThemedText
         type={isBlock ? 'smallBold' : 'small'}
-        numberOfLines={isBlock ? 2 : 1}
+        // Dos líneas incluso en miniaturas: a 320 dp las celdas de 3 columnas
+        // son estrechas y un título de una sola línea se recortaba casi entero.
+        numberOfLines={2}
         style={styles.title}>
         {displayMetadata(title)}
       </ThemedText>

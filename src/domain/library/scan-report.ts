@@ -23,6 +23,12 @@ export type ScanReport = {
   missing: number;
   /** Pistas que no se pudieron leer (archivo ilegible o borrado a medias). */
   skipped: number;
+  /**
+   * Portadas de canción/álbum recuperadas o reparadas durante el escaneo.
+   * No son altas ni ausencias, pero la UI debe releer la biblioteca para
+   * mostrar la portada nueva.
+   */
+  artworkRepairs?: number;
   durationMs: number;
   /** Momento de finalización (ms desde epoch). */
   finishedAt: number;
@@ -30,7 +36,9 @@ export type ScanReport = {
 
 /** `true` si el escaneo tocó la biblioteca guardada. */
 export function scanReportHasChanges(report: ScanReport): boolean {
-  return report.added + report.updated + report.missing > 0;
+  return (
+    report.added + report.updated + report.missing + (report.artworkRepairs ?? 0) > 0
+  );
 }
 
 /**
@@ -50,6 +58,9 @@ export function describeScanReport(
   }
   if (report.missing > 0) {
     parts.push(t(language, 'scanMissing', { count: report.missing }));
+  }
+  if ((report.artworkRepairs ?? 0) > 0) {
+    parts.push(t(language, 'scanArtworkRepaired', { count: report.artworkRepairs ?? 0 }));
   }
   if (parts.length === 0) {
     parts.push(t(language, 'scanNoChanges'));

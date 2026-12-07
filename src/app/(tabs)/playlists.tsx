@@ -147,7 +147,7 @@ export default function PlaylistsScreen() {
         subtitle={t('ownPlaylists', { count: sortedPlaylists.length })}
         header={
           <View style={styles.viewPicker}>
-            <ViewModePicker tab="playlists" />
+            <ViewModePicker tab="playlists" style={styles.pickerFill} />
           </View>
         }
         action={
@@ -267,9 +267,8 @@ export default function PlaylistsScreen() {
                   numColumns={grid.columns}
                   columnWrapperStyle={{
                     columnGap: grid.gap,
-                    justifyContent: 'center',
                   }}
-                  key={mode}
+                  key={`${mode}-${grid.columns}`}
                   renderItem={({ item }) => (
                     <MediaTile
                       width={grid.tileWidth}
@@ -351,6 +350,9 @@ const styles = StyleSheet.create({
   viewPicker: {
     flexDirection: 'row',
     paddingBottom: Spacing.sm,
+  },
+  pickerFill: {
+    flex: 1,
   },
   grid: {
     rowGap: Spacing.xl,

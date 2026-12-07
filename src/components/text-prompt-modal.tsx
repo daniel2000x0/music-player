@@ -12,6 +12,9 @@ export type TextPromptModalProps = {
   placeholder?: string;
   initialValue?: string;
   confirmLabel?: string;
+  keyboardType?: 'default' | 'number-pad';
+  /** Permite guardar un valor vacío (p. ej. borrar narrador o serie). */
+  allowEmpty?: boolean;
   onConfirm: (value: string) => void;
   onClose: () => void;
 };
@@ -29,6 +32,8 @@ function TextPromptContent({
   placeholder,
   initialValue = '',
   confirmLabel,
+  keyboardType = 'default',
+  allowEmpty = false,
   onConfirm,
   onClose,
 }: Omit<TextPromptModalProps, 'visible'>) {
@@ -42,7 +47,7 @@ function TextPromptContent({
 
   const confirm = () => {
     const trimmed = value.trim();
-    if (!trimmed) {
+    if (!trimmed && !allowEmpty) {
       return;
     }
     onConfirm(trimmed);
@@ -65,6 +70,7 @@ function TextPromptContent({
             placeholderTextColor={theme.textSecondary}
             accessibilityLabel={title}
             autoFocus
+            keyboardType={keyboardType}
             returnKeyType="done"
             onSubmitEditing={confirm}
             style={[styles.input, { backgroundColor: theme.backgroundSelected, color: theme.text }]}

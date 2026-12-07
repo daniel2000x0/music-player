@@ -164,6 +164,8 @@ describe('settingsRepository: idioma y vistas', () => {
       language: 'en',
       songView: 'all',
       sortModes: { songs: 'title-asc', albums: 'title-asc', playlists: 'created-desc' },
+      audiobookAutoDetect: true,
+      audiobookThresholdMinutes: 20,
       // La preferencia antigua se escribe ya normalizada.
       viewModes: { albums: 'smallIcons', songs: 'smallIcons' },
     });

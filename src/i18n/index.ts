@@ -52,6 +52,7 @@ export const EN = {
     'Add audio files to the device and scan again to detect audiobooks.',
   'Agrega canciones desde el menú de cada pista.': "Add songs from each track's menu.",
   'Agregados recientemente': 'Recently added',
+  'Agregar selección como audiolibro': 'Add selection as audiobook',
   'Agregar a playlist': 'Add to playlist',
   'Agregar como audiolibro': 'Add as audiobook',
   'Agrupación por álbum/carpeta': 'Album/folder grouping',
@@ -77,6 +78,49 @@ export const EN = {
   'Audiolibros': 'Audiobooks',
   'audiolibros': 'audiobooks',
   'Audiolibros sin álbum': 'Audiobooks without album',
+  'Audiolibro': 'Audiobook',
+  'Audiolibro no encontrado': 'Audiobook not found',
+  'Autor del audiolibro': 'Audiobook author',
+  'Continuar': 'Continue',
+  'Crear audiolibros': 'Create audiobooks',
+  'Se crearán estos libros a partir de la selección. Después podrás editar título, autor, narrador y serie.':
+    'These books will be created from the selection. You can then edit title, author, narrator and series.',
+  'Continuar audiolibro': 'Continue audiobook',
+  'Detección automática': 'Automatic detection',
+  'Activada: el escaneo marca contenido largo como audiolibro.':
+    'On: scanning marks long content as audiobooks.',
+  'Desactivada: solo se marcan audiolibros a mano.':
+    'Off: audiobooks are only marked by hand.',
+  'Duración mínima': 'Minimum duration',
+  'Duración mínima de audiolibro': 'Minimum audiobook duration',
+  'Pista suelta o serie que supere este tiempo. Entre 5 y 240 minutos.':
+    'A single track or series longer than this. Between 5 and 240 minutes.',
+  'Minutos (5–240)': 'Minutes (5–240)',
+  'Editar audiolibro': 'Edit audiobook',
+  'Editar autor': 'Edit author',
+  'Editar narrador': 'Edit narrator',
+  'Editar serie': 'Edit series',
+  'Editar título': 'Edit title',
+  'Narrador (opcional)': 'Narrator (optional)',
+  'Narrado por': 'Narrated by',
+  'No se pudo leer tu biblioteca': "Couldn't read your library",
+  'Opciones de capítulo': 'Chapter options',
+  'Opciones del audiolibro': 'Audiobook options',
+  'Preparando tu biblioteca.': 'Preparing your library.',
+  'Reproducir audiolibro': 'Play audiobook',
+  'Reevaluar': 'Reevaluate',
+  'Reevaluar audiolibros': 'Reevaluate audiobooks',
+  'Se volverán a detectar audiolibros con el umbral actual. Los libros que marcaste o quitaste a mano no cambian.':
+    'Audiobooks will be detected again with the current threshold. Books you marked or removed by hand do not change.',
+  'Serie (opcional)': 'Series (optional)',
+  'Sin capítulos': 'No chapters',
+  'Este audiolibro no tiene capítulos disponibles.':
+    'This audiobook has no available chapters.',
+  'Título del audiolibro': 'Audiobook title',
+  'Valor': 'Value',
+  'Vuelve a aplicar la detección sin perder tus decisiones manuales.':
+    'Applies detection again without losing your manual choices.',
+  'capítulos': 'chapters',
   'Automáticas': 'Automatic',
   'Ajustes': 'Settings',
   'Bajar en la lista': 'Move down',
@@ -182,6 +226,8 @@ export const EN = {
   'Idioma': 'Language',
   'Incluye esta canción en una playlist existente o nueva.':
     'Add this song to an existing or new playlist.',
+  'Incluye este capítulo en una playlist existente o nueva.':
+    'Add this chapter to an existing or new playlist.',
   'Inicio': 'Home',
   'Ir a canciones con números u otros caracteres': 'Go to songs with numbers or other characters',
   'La actualización está lista. Reinicia la aplicación para aplicar los cambios.':
@@ -332,8 +378,11 @@ export const EN = {
   'Lista': 'List',
   'Compacto': 'Compact',
   'Iconos pequeños': 'Small icons',
+  'Ordenar': 'Sort',
   '3 columnas': '3 columns',
   '4 columnas': '4 columns',
+  'Cuadrícula densa': 'Dense grid',
+  'Cuadrícula amplia': 'Wide grid',
   'Una fila por elemento': 'One row per item',
   'FLAC · Alta calidad': 'FLAC · High quality',
   'Formato FLAC, alta calidad': 'FLAC format, high quality',
@@ -510,6 +559,16 @@ export const TEMPLATES = {
     es: { one: 'Se encontraron carátulas para {count} canción.', other: 'Se encontraron carátulas para {count} canciones.' },
     en: { one: 'Found artwork for {count} song.', other: 'Found artwork for {count} songs.' },
   },
+  albumArtworkRepaired: {
+    es: {
+      one: 'Se actualizó la carátula de {count} álbum.',
+      other: 'Se actualizaron las carátulas de {count} álbumes.',
+    },
+    en: {
+      one: 'Updated artwork for {count} album.',
+      other: 'Updated artwork for {count} albums.',
+    },
+  },
   restoreHidden: {
     es: { one: 'Se volverán a añadir {count} pista que quitaste de la biblioteca y sigue en el dispositivo.', other: 'Se volverán a añadir {count} pistas que quitaste de la biblioteca y siguen en el dispositivo.' },
     en: { one: '{count} track you removed from the library will be added back; it is still on your device.', other: '{count} tracks you removed from the library will be added back; they are still on your device.' },
@@ -557,6 +616,7 @@ export const TEMPLATES = {
   scanAdded: { es: { one: '{count} nueva', other: '{count} nuevas' }, en: { one: '{count} new', other: '{count} new' } },
   scanUpdated: { es: { one: '{count} actualizada', other: '{count} actualizadas' }, en: { one: '{count} updated', other: '{count} updated' } },
   scanMissing: { es: { one: '{count} ausente', other: '{count} ausentes' }, en: { one: '{count} missing', other: '{count} missing' } },
+  scanArtworkRepaired: { es: { one: '{count} portada actualizada', other: '{count} portadas actualizadas' }, en: { one: '{count} artwork updated', other: '{count} artwork updated' } },
   scanSkipped: { es: { one: '{count} ilegible', other: '{count} ilegibles' }, en: { one: '{count} unreadable', other: '{count} unreadable' } },
   scanNoChanges: { es: 'sin cambios', en: 'no changes' },
   tracksCount: {

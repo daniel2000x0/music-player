@@ -1,4 +1,8 @@
-import { songRepository, type ArtworkCandidate } from '@/data/repositories/song.repository';
+import {
+  songRepository,
+  type ArtworkCandidate,
+  type StoredAlbumArtwork,
+} from '@/data/repositories/song.repository';
 import type { ScanProgress } from '@/domain/library/scan-progress';
 import {
   EXTRACTION_CONCURRENCY,
@@ -21,6 +25,10 @@ import { mapLimit } from '@/utils/async';
  *   (`artwork_checked_at IS NULL`), así corre una vez por pista.
  * - Manual (Ajustes): `force` revisa todas las que siguen sin portada, útil
  *   tras añadir un `cover.jpg` a una carpeta.
+ * - Antes de extraer, repara las URIs de portada rotas (archivo borrado, ruta
+ *   antigua del caché) y completa los álbumes sin portada o con una URI
+ *   inválida desde una pista disponible del mismo álbum. Nunca pisa una
+ *   portada válida.
  *
  * La extracción se agrupa por álbum (una por disco) y se sella por grupo, de
  * modo que un barrido interrumpido se reanuda donde quedó.
@@ -31,8 +39,13 @@ export type ArtworkBackfillReport = {
   candidates: number;
   /** Pistas a las que se les asignó una portada. */
   resolved: number;
-  /** Álbumes que recibieron portada nueva. */
+  /** Álbumes que recibieron portada nueva al resolver sus pistas. */
   albums: number;
+  /**
+   * Álbumes cuya portada se completó o reparó desde una pista del mismo álbum
+   * (estaba nula, vacía o apuntaba a un archivo inexistente).
+   */
+  albumsRepaired: number;
   /** URIs reparadas tras perder el archivo por una limpieza de caché. */
   repaired: number;
   durationMs: number;
@@ -49,6 +62,13 @@ export type ArtworkRepairReport = {
   checked: number;
   /** URIs que volvieron a apuntar a un archivo persistente. */
   resolved: number;
+};
+
+export type AlbumArtworkRepairReport = {
+  /** Álbumes con pistas disponibles revisados. */
+  checked: number;
+  /** Álbumes cuya portada inválida se sustituyó por una válida. */
+  repaired: number;
 };
 
 /**
@@ -95,6 +115,96 @@ export async function repairMissingArtwork(): Promise<ArtworkRepairReport> {
   return { checked: broken.size, resolved };
 }
 
+/**
+ * Repara la portada de los álbumes cuya URI guardada no sirve.
+ *
+ * LÓGICA: `albums.artwork_uri` puede quedar nula, vacía o apuntar a un archivo
+ * borrado/ruta antigua. Ninguna reparación de canciones cubre ese caso cuando
+ * la URI del álbum no coincide exactamente con la de una pista. Aquí se valida
+ * la URI del álbum y, si no se puede pintar, se sustituye por la primera
+ * portada válida de sus pistas. Si no hay ninguna candidata válida no se borra
+ * nada: la URI se conserva y se reintenta en la siguiente pasada.
+ */
+export async function repairAlbumArtwork(
+  albumIds?: number[]
+): Promise<AlbumArtworkRepairReport> {
+  let albums: StoredAlbumArtwork[];
+  try {
+    albums = await songRepository.getStoredAlbumArtwork();
+  } catch (error) {
+    logError('artwork-backfill', 'albums-read', error);
+    return { checked: 0, repaired: 0 };
+  }
+
+  if (albumIds) {
+    // La segunda pasada solo necesita revisar los discos que acaban de recibir
+    // una portada nueva; validar toda la biblioteca otra vez duplicaría el
+    // trabajo de archivo sin aportar nada.
+    const wanted = new Set(albumIds);
+    albums = albums.filter((album) => wanted.has(album.id));
+  }
+
+  const needingArtwork: StoredAlbumArtwork[] = [];
+  for (const album of albums) {
+    if (album.artworkUri !== null && album.artworkUri !== '') {
+      try {
+        if (await isUsableArtworkUri(album.artworkUri)) {
+          continue;
+        }
+      } catch {
+        // Si no se puede validar, se trata como inválida y se busca reemplazo.
+      }
+    }
+    needingArtwork.push(album);
+  }
+
+  if (needingArtwork.length === 0) {
+    return { checked: albums.length, repaired: 0 };
+  }
+
+  let fallbacks: Map<number, string[]>;
+  try {
+    fallbacks = await songRepository.getAlbumArtworkFallbacks(
+      needingArtwork.map((album) => album.id)
+    );
+  } catch (error) {
+    logError('artwork-backfill', 'albums-fallbacks', error);
+    return { checked: albums.length, repaired: 0 };
+  }
+
+  let repaired = 0;
+  for (const album of needingArtwork) {
+    let replacement: string | null = null;
+    for (const candidate of fallbacks.get(album.id) ?? []) {
+      if (candidate === album.artworkUri) {
+        continue;
+      }
+      try {
+        if (await isUsableArtworkUri(candidate)) {
+          replacement = candidate;
+          break;
+        }
+      } catch {
+        // Una pista ilegible no debe impedir probar la siguiente.
+      }
+    }
+    if (!replacement) {
+      continue;
+    }
+    try {
+      repaired += await songRepository.replaceAlbumArtwork(
+        album.id,
+        album.artworkUri,
+        replacement
+      );
+    } catch (error) {
+      logError('artwork-backfill', 'repair-album', error);
+    }
+  }
+
+  return { checked: albums.length, repaired };
+}
+
 export async function runArtworkBackfill(
   options: ArtworkBackfillOptions = {}
 ): Promise<ArtworkBackfillReport> {
@@ -110,12 +220,24 @@ export async function runArtworkBackfill(
     logError('artwork-backfill', 'repair-pass', error);
   }
 
+  // Las pistas pueden tener portada y el álbum no, o el álbum puede conservar
+  // una URI no nula pero rota (archivo borrado, ruta antigua). Se repara antes
+  // de buscar candidatas para que el trabajo ya hecho no se pierda y para que
+  // `applyArtworkBackfill` solo tenga que completar álbumes realmente vacíos.
+  let albumsRepaired = 0;
+  try {
+    albumsRepaired += (await repairAlbumArtwork()).repaired;
+  } catch (error) {
+    logError('artwork-backfill', 'repair-albums', error);
+  }
+
   const candidates = await songRepository.getArtworkCandidates(force);
   if (candidates.length === 0) {
     return {
       candidates: 0,
       resolved: 0,
       albums: 0,
+      albumsRepaired,
       repaired,
       durationMs: Date.now() - startedAt,
     };
@@ -149,6 +271,7 @@ export async function runArtworkBackfill(
   const checkedAt = Date.now();
   let resolved = 0;
   let albums = 0;
+  const albumsWithArtwork: number[] = [];
   for (let index = 0; index < entries.length; index++) {
     const group = entries[index];
     const artwork = uris[index];
@@ -167,6 +290,17 @@ export async function runArtworkBackfill(
     if (artwork) {
       resolved += group.length;
       albums += 1;
+      albumsWithArtwork.push(group[0].albumId);
+    }
+  }
+
+  // Segunda pasada acotada: las pistas que acaban de recibir portada permiten
+  // reparar la URI rota de su álbum, que la primera pasada no pudo completar.
+  if (albumsWithArtwork.length > 0) {
+    try {
+      albumsRepaired += (await repairAlbumArtwork(albumsWithArtwork)).repaired;
+    } catch (error) {
+      logError('artwork-backfill', 'repair-albums-after', error);
     }
   }
 
@@ -174,6 +308,7 @@ export async function runArtworkBackfill(
     candidates: candidates.length,
     resolved,
     albums,
+    albumsRepaired,
     repaired,
     durationMs: Date.now() - startedAt,
   };
