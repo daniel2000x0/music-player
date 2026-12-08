@@ -73,4 +73,23 @@ describe('getGridMetrics', () => {
 
     expect(metrics.tileWidth).toBe(MaxContentWidth - Spacing.xl * 2);
   });
+
+  it('permite rejillas de audiolibros con celdas más anchas', () => {
+    const catalog = getGridMetrics('compact', 390, {
+      minColumns: 3,
+      maxColumns: 5,
+      targetTile: 120,
+      maxTile: 180,
+    });
+    const collection = getGridMetrics('smallIcons', 390, {
+      minColumns: 2,
+      maxColumns: 4,
+      targetTile: 190,
+      maxTile: 230,
+    });
+
+    expect(catalog.columns).toBe(3);
+    expect(collection.columns).toBe(2);
+    expect(collection.tileWidth).toBeGreaterThan(catalog.tileWidth);
+  });
 });

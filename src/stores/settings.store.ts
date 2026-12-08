@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 import { settingsRepository } from '@/data/repositories/settings.repository';
 import { DEFAULT_LANGUAGE, setCurrentLanguage, type AppLanguage } from '@/i18n/current-language';
+import type { AudiobookSource } from '@/types/audiobook';
 import {
   DEFAULT_VIEW_MODES,
   type ViewMode,
@@ -24,6 +25,7 @@ type SettingsState = {
   sortModes: SortModes;
   audiobookAutoDetect: boolean;
   audiobookThresholdMinutes: number;
+  audiobookSources: AudiobookSource[];
   hydrated: boolean;
   hydrate: () => Promise<void>;
   setTheme: (theme: ThemeMode) => Promise<void>;
@@ -33,6 +35,9 @@ type SettingsState = {
   setSortMode: <T extends keyof SortModes>(tab: T, sortKey: SortModes[T]) => Promise<void>;
   setAudiobookAutoDetect: (enabled: boolean) => Promise<void>;
   setAudiobookThresholdMinutes: (minutes: number) => Promise<void>;
+  addAudiobookSource: (source: AudiobookSource) => Promise<void>;
+  removeAudiobookSource: (uri: string) => Promise<void>;
+  markAudiobookSourceScanned: (uri: string, scannedAt: number) => Promise<void>;
 };
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -43,6 +48,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   sortModes: DEFAULT_SORT_MODES,
   audiobookAutoDetect: DEFAULT_SETTINGS.audiobookAutoDetect,
   audiobookThresholdMinutes: DEFAULT_SETTINGS.audiobookThresholdMinutes,
+  audiobookSources: [],
   hydrated: false,
 
   // Una sola lectura de SQLite llena tema, idioma y vistas. El splash de la
@@ -61,6 +67,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       sortModes: { ...DEFAULT_SORT_MODES, ...settings.sortModes },
       audiobookAutoDetect: settings.audiobookAutoDetect,
       audiobookThresholdMinutes: settings.audiobookThresholdMinutes,
+      audiobookSources: [...settings.audiobookSources],
       hydrated: true,
     });
   },
@@ -102,5 +109,32 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     const clamped = clampAudiobookThreshold(minutes);
     set({ audiobookThresholdMinutes: clamped });
     await settingsRepository.setAudiobookThresholdMinutes(clamped);
+  },
+
+  // Fuentes de audiolibros: update optimista + persistencia por URI. Añadir es
+  // idempotente; quitar no toca los libros ya importados.
+  addAudiobookSource: async (source) => {
+    set((state) =>
+      state.audiobookSources.some((item) => item.uri === source.uri)
+        ? state
+        : { audiobookSources: [...state.audiobookSources, source] }
+    );
+    await settingsRepository.addAudiobookSource(source);
+  },
+
+  removeAudiobookSource: async (uri) => {
+    set((state) => ({
+      audiobookSources: state.audiobookSources.filter((item) => item.uri !== uri),
+    }));
+    await settingsRepository.removeAudiobookSource(uri);
+  },
+
+  markAudiobookSourceScanned: async (uri, scannedAt) => {
+    set((state) => ({
+      audiobookSources: state.audiobookSources.map((item) =>
+        item.uri === uri ? { ...item, lastScanAt: scannedAt } : item
+      ),
+    }));
+    await settingsRepository.markAudiobookSourceScanned(uri, scannedAt);
   },
 }));

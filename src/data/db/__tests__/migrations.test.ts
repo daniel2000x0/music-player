@@ -13,6 +13,7 @@ const mockExecLog: string[] = [];
 const mockRunLog: string[] = [];
 const mockTables = new Set<string>();
 const mockColumns = new Set<string>();
+const mockAudiobookColumns = new Set<string>();
 
 const mockDb = {
   execAsync: jest.fn(async (sql: string) => {
@@ -32,6 +33,9 @@ const mockDb = {
     const match = /PRAGMA table_info\((\w+)\)/.exec(sql);
     if (match?.[1] === 'songs') {
       return [...mockColumns].map((name) => ({ name }));
+    }
+    if (match?.[1] === 'audiobooks') {
+      return [...mockAudiobookColumns].map((name) => ({ name }));
     }
     return [];
   }),
@@ -58,12 +62,27 @@ const SONG_COLUMNS = [
   'content_key_checked_at',
 ];
 
+const AUDIOBOOK_COLUMNS = [
+  'description',
+  'audiobook_type',
+  'total_duration',
+  'source_type',
+  'source_uri',
+  'detection_method',
+  'detection_confidence',
+  'manually_classified',
+  'last_played_at',
+  'artwork_manual',
+  'artwork_checked_at',
+];
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockExecLog.length = 0;
   mockRunLog.length = 0;
   mockTables.clear();
   mockColumns.clear();
+  mockAudiobookColumns.clear();
 });
 
 describe('migrateDatabase: base nueva', () => {
@@ -138,8 +157,20 @@ describe('migrateDatabase: base nueva', () => {
   it('deja PRAGMA user_version en la versión actual', async () => {
     await migrateDatabase(db);
 
-    expect(DATABASE_VERSION).toBe(15);
+    expect(DATABASE_VERSION).toBe(17);
     expect(mockExecLog).toContain(`PRAGMA user_version = ${DATABASE_VERSION}`);
+  });
+
+  it('añade la portada propia por audiolibro (V17)', async () => {
+    await migrateDatabase(db);
+
+    expect(mockRunLog).toContain(
+      'ALTER TABLE audiobooks ADD COLUMN artwork_manual INTEGER NOT NULL DEFAULT 0'
+    );
+    expect(mockRunLog).toContain('ALTER TABLE audiobooks ADD COLUMN artwork_checked_at INTEGER');
+    expect(
+      mockExecLog.some((sql) => sql.includes('idx_audiobooks_artwork'))
+    ).toBe(true);
   });
 
   it('normaliza las portadas vacías de canciones y álbumes (V14)', async () => {
@@ -158,16 +189,20 @@ describe('migrateDatabase: esquema ya migrado', () => {
     mockTables.add('ignored_media');
     mockTables.add('audiobooks');
     mockTables.add('audiobook_progress');
+    mockTables.add('audiobook_files');
     for (const column of SONG_COLUMNS) {
       mockColumns.add(column);
+    }
+    for (const column of AUDIOBOOK_COLUMNS) {
+      mockAudiobookColumns.add(column);
     }
 
     await migrateDatabase(db);
 
-    expect(mockRunLog).toEqual([
-      "UPDATE songs SET artwork_uri = NULL WHERE artwork_uri = ''",
-      "UPDATE albums SET artwork_uri = NULL WHERE artwork_uri = ''",
-    ]);
+    expect(mockRunLog.filter((sql) => sql.startsWith('ALTER'))).toEqual([]);
+    expect(mockRunLog).toContain(
+      "UPDATE songs SET artwork_uri = NULL WHERE artwork_uri = ''"
+    );
     expect(
       mockExecLog.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS ignored_media'))
     ).toBe(false);
@@ -177,19 +212,24 @@ describe('migrateDatabase: esquema ya migrado', () => {
   it('añade solo la columna faltante en una BD de la versión anterior', async () => {
     mockTables.add('songs');
     mockTables.add('error_logs');
+    mockTables.add('audiobooks');
     for (const column of SONG_COLUMNS.filter(
       (name) => name !== 'has_lyrics' && name !== 'lyrics'
     )) {
       mockColumns.add(column);
     }
+    for (const column of AUDIOBOOK_COLUMNS) {
+      mockAudiobookColumns.add(column);
+    }
 
     await migrateDatabase(db);
 
-    expect(mockRunLog).toEqual([
+    expect(mockRunLog.filter((sql) => sql.startsWith('ALTER'))).toEqual([
       'ALTER TABLE songs ADD COLUMN has_lyrics INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE songs ADD COLUMN lyrics TEXT',
-      "UPDATE songs SET artwork_uri = NULL WHERE artwork_uri = ''",
-      "UPDATE albums SET artwork_uri = NULL WHERE artwork_uri = ''",
     ]);
+    expect(mockRunLog).toContain(
+      "UPDATE songs SET artwork_uri = NULL WHERE artwork_uri = ''"
+    );
   });
 });

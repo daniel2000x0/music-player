@@ -908,6 +908,30 @@ export const songRepository = {
     return ids.map((id) => map.get(id)).filter((song): song is Song => song !== undefined);
   },
 
+  /**
+   * Mapa `uri → id` para enlazar el inventario de archivos de un audiolibro con
+   * sus pistas reproducibles. Consulta solo las columnas necesarias y respeta
+   * el límite de parámetros de SQLite por bloques.
+   */
+  async getIdsByUris(uris: string[]): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (uris.length === 0) {
+      return map;
+    }
+    const db = await getDatabase();
+    for (const chunk of chunksOf([...new Set(uris)], ID_CHUNK_SIZE)) {
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await db.getAllAsync<{ id: number; uri: string }>(
+        `SELECT id, uri FROM songs WHERE uri IN (${placeholders})`,
+        ...chunk
+      );
+      for (const row of rows) {
+        map.set(row.uri, row.id);
+      }
+    }
+    return map;
+  },
+
   async incrementPlayCount(songId: number, playedAt: number): Promise<void> {
     const db = await getDatabase();
     await db.runAsync(

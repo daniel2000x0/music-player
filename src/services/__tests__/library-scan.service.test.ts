@@ -2,6 +2,7 @@ import { songRepository } from '@/data/repositories/song.repository';
 import type { DeviceTrack } from '@/domain/library/scan-diff';
 import type { ScanProgress } from '@/domain/library/scan-progress';
 import { assignAlbumArtwork, remapArtworkUri } from '@/services/artwork.service';
+import { reconcileAudiobookArtwork } from '@/services/audiobook-artwork.service';
 import { computeContentKey } from '@/services/content-key.service';
 import { runArtworkBackfill } from '@/services/artwork-backfill.service';
 import { runLibraryScan } from '@/services/library-scan.service';
@@ -50,6 +51,16 @@ jest.mock('@/services/content-key.service', () => ({
   computeContentKey: jest.fn(async () => null),
 }));
 
+jest.mock('@/services/audiobook-artwork.service', () => ({
+  reconcileAudiobookArtwork: jest.fn(async () => ({
+    targeted: 0,
+    updated: 0,
+    cleared: 0,
+    unchanged: 0,
+    durationMs: 0,
+  })),
+}));
+
 jest.mock('@/services/error-log.service', () => ({
   logError: jest.fn(),
   logWarning: jest.fn(),
@@ -67,6 +78,7 @@ const mockedReplaceArtwork = jest.mocked(songRepository.replaceArtworkUri);
 const mockedRemap = jest.mocked(remapArtworkUri);
 const mockedComputeKey = jest.mocked(computeContentKey);
 const mockedBackfill = jest.mocked(runArtworkBackfill);
+const mockedReconcile = jest.mocked(reconcileAudiobookArtwork);
 
 function device(mediaId: string, modificationTime: number | null = 100): DeviceTrack {
   return { mediaId, modificationTime };
@@ -98,6 +110,13 @@ beforeEach(() => {
   mockedGetScanState.mockResolvedValue([]);
   mockedGetIgnored.mockResolvedValue(new Set<string>());
   mockedRead.mockImplementation(async (track) => scanned(track));
+  mockedReconcile.mockResolvedValue({
+    targeted: 0,
+    updated: 0,
+    cleared: 0,
+    unchanged: 0,
+    durationMs: 0,
+  });
 });
 
 describe('runLibraryScan: enumeración', () => {
@@ -156,6 +175,9 @@ describe('runLibraryScan: incremental', () => {
     expect(runArtworkBackfill).toHaveBeenCalledTimes(1);
     expect(mockedMarkMissing).toHaveBeenCalledWith(['ausente']);
     expect(mockedReclassify).toHaveBeenCalledTimes(1);
+    expect(mockedReconcile).toHaveBeenCalledWith({
+      dirtyMediaIds: ['nueva', 'cambiada'],
+    });
     expect(report).toMatchObject({
       mode: 'incremental',
       deviceTotal: 3,
@@ -201,6 +223,25 @@ describe('runLibraryScan: incremental', () => {
 
     const report = await runLibraryScan();
 
+    expect(report?.artworkRepairs).toBe(3);
+  });
+
+  it('suma las portadas de audiolibros corregidas al resumen', async () => {
+    mockedEnumerate.mockResolvedValueOnce([device('igual', 100)]);
+    mockedGetScanState.mockResolvedValueOnce([
+      { mediaId: 'igual', modificationTime: 100, isAvailable: true },
+    ]);
+    mockedReconcile.mockResolvedValueOnce({
+      targeted: 3,
+      updated: 1,
+      cleared: 2,
+      unchanged: 0,
+      durationMs: 4,
+    });
+
+    const report = await runLibraryScan();
+
+    expect(mockedReconcile).toHaveBeenCalledWith({ dirtyMediaIds: [] });
     expect(report?.artworkRepairs).toBe(3);
   });
 

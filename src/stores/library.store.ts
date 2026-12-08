@@ -20,10 +20,8 @@ import { tr } from '@/i18n';
 import { getCurrentLanguage } from '@/i18n/current-language';
 import { migrateLegacyLibrary } from '@/services/legacy-migration.service';
 import { logError } from '@/services/error-log.service';
-import {
-  runArtworkBackfill,
-  type ArtworkBackfillReport,
-} from '@/services/artwork-backfill.service';
+import { runArtworkBackfill, type ArtworkBackfillReport } from '@/services/artwork-backfill.service';
+import { reconcileAudiobookArtwork } from '@/services/audiobook-artwork.service';
 import { runLibraryScan } from '@/services/library-scan.service';
 import {
   deleteDeviceAssets,
@@ -556,6 +554,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   setAudiobook: async (songIds, isAudiobook) => {
     await songRepository.setAudiobook(songIds, isAudiobook);
+    if (isAudiobook) {
+      // Los libros recién marcados heredan la portada de sus capítulos hasta
+      // que la reconciliación resuelve una propia por libro.
+      try {
+        await reconcileAudiobookArtwork();
+      } catch (error) {
+        logError('library-store', 'audiobook-artwork', error);
+      }
+    }
     set(await reloadAfterEdit());
   },
 
@@ -570,13 +577,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   updateAudiobookMetadata: async (id, patch) => {
     await audiobookRepository.updateMetadata(id, patch);
-    set({
-      audiobooks: buildAudiobooks(
-        await audiobookRepository.getAll(),
-        get().songs,
-        await audiobookRepository.getProgressAll()
-      ),
-    });
+    // Recarga capítulos y libros: una portada manual se replica en las pistas
+    // del libro y debe verse igual en lista, detalle y reproducción.
+    set(await reloadAfterEdit());
   },
 
   recordAudiobookProgress: (progress) => {

@@ -1,5 +1,9 @@
-import { buildAudiobooks } from '@/domain/library/audiobook-library';
+import {
+  buildAudiobooks,
+  getAudiobookPlayback,
+} from '@/domain/library/audiobook-library';
 import { makeSong } from '@/testing/fixtures';
+import type { AudiobookProgress } from '@/types/audiobook';
 
 /**
  * Pruebas de la vista de libros.
@@ -57,5 +61,79 @@ describe('buildAudiobooks', () => {
 
     expect(books).toHaveLength(1);
     expect(books[0].progress?.positionSeconds).toBe(42);
+  });
+});
+
+describe('getAudiobookPlayback', () => {
+  const loadBook = (progress?: AudiobookProgress) => {
+    const [book] = buildAudiobooks(
+      [record],
+      chapters,
+      progress ? [progress] : []
+    );
+    return book;
+  };
+
+  it('mide el progreso del libro completo sumando los capítulos anteriores', () => {
+    // Capítulos ordenados: id 2 (200 s) y id 1 (300 s). Al ir por 150 s del
+    // segundo capítulo, el libro lleva 350 de 500 s.
+    const book = loadBook({
+      audiobookId: 10,
+      songId: 1,
+      positionSeconds: 150,
+      durationSeconds: 300,
+      completed: false,
+      updatedAt: 1,
+    });
+
+    expect(getAudiobookPlayback(book)).toMatchObject({
+      playedSeconds: 350,
+      fraction: 0.7,
+      percent: 70,
+      status: 'in-progress',
+      resumeChapter: expect.objectContaining({ id: 1 }),
+    });
+  });
+
+  it('reserva el 100 % para los libros marcados como terminados', () => {
+    const book = loadBook({
+      audiobookId: 10,
+      songId: 1,
+      positionSeconds: 300,
+      durationSeconds: 300,
+      completed: true,
+      updatedAt: 2,
+    });
+
+    expect(getAudiobookPlayback(book)).toMatchObject({
+      fraction: 1,
+      percent: 100,
+      status: 'completed',
+    });
+  });
+
+  it('mantiene el 99 % mientras el libro sigue en curso', () => {
+    const book = loadBook({
+      audiobookId: 10,
+      songId: 1,
+      positionSeconds: 299,
+      durationSeconds: 300,
+      completed: false,
+      updatedAt: 3,
+    });
+
+    expect(getAudiobookPlayback(book).percent).toBe(99);
+  });
+
+  it('devuelve el estado inicial cuando no hay progreso guardado', () => {
+    const book = loadBook();
+
+    expect(getAudiobookPlayback(book)).toMatchObject({
+      playedSeconds: 0,
+      fraction: 0,
+      percent: 0,
+      status: 'not-started',
+      resumeChapter: null,
+    });
   });
 });

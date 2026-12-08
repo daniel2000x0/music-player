@@ -8,8 +8,13 @@ import { useTheme } from '@/hooks/use-theme';
 export type ArtworkProps = {
   /** URI de la portada; si es `null`, se muestra un placeholder. */
   uri?: string | null;
-  /** Lado del cuadrado en píxeles. */
+  /** Ancho en píxeles. Si no se indica `height`, la portada es cuadrada. */
   size?: number;
+  /**
+   * Alto en píxeles. Las portadas de audiolibros son verticales (tipo libro),
+   * así que permiten un rectángulo sin deformar la imagen (`contentFit="cover"`).
+   */
+  height?: number;
   /** Radio de esquina explícito (por defecto se deriva del tamaño). */
   radius?: number;
   /** Aplica sombra suave para jerarquía visual (útil en reproductor/hero). */
@@ -34,10 +39,18 @@ export type ArtworkProps = {
  *   cada vez que se reutiliza una celda.
  * - `expo-image` se superpone solo cuando tiene bytes válidos que pintar.
  */
-export function Artwork({ uri, size = 56, radius, elevated = false, style }: ArtworkProps) {
+export function Artwork({
+  uri,
+  size = 56,
+  height,
+  radius,
+  elevated = false,
+  style,
+}: ArtworkProps) {
   const theme = useTheme();
   const cornerRadius = radius ?? (size >= 120 ? Radius.large : Radius.medium);
   const elevationStyle = elevated ? Elevation.floating : undefined;
+  const imageHeight = height ?? size;
 
   const placeholder = (
     <View
@@ -46,7 +59,7 @@ export function Artwork({ uri, size = 56, radius, elevated = false, style }: Art
         styles.fallback,
         {
           width: size,
-          height: size,
+          height: imageHeight,
           borderRadius: cornerRadius,
           backgroundColor: theme.backgroundSelected,
         },
@@ -66,7 +79,10 @@ export function Artwork({ uri, size = 56, radius, elevated = false, style }: Art
         source={{ uri }}
         // Al reusar la celda con otra portada, expo-image descarta la anterior.
         recyclingKey={uri}
-        style={[styles.image, { width: size, height: size, borderRadius: cornerRadius }]}
+        style={[
+          styles.image,
+          { width: size, height: imageHeight, borderRadius: cornerRadius },
+        ]}
         contentFit="cover"
       />
     </View>

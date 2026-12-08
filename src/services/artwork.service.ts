@@ -460,11 +460,21 @@ export async function remapArtworkUri(params: {
  * el del caché antiguo) si existe y, si no, prueba el arte embebido y luego el de
  * la carpeta.
  */
-export async function resolveArtworkUri(song: {
-  mediaId: string;
-  uri: string;
-  contentKey?: string | null;
-}): Promise<string | null> {
+export async function resolveArtworkUri(
+  song: {
+    mediaId: string;
+    uri: string;
+    contentKey?: string | null;
+  },
+  options: {
+    /**
+     * Permite el respaldo de imagen de carpeta. Se desactiva para audiolibros
+     * cuando varios libros comparten directorio: reutilizar el mismo
+     * `cover.jpg` haría que todos mostraran la portada de uno solo.
+     */
+    folderArtwork?: boolean;
+  } = {}
+): Promise<string | null> {
   const key = artworkKeyFor(song);
   const stored = await storedArtworkFile(key);
   if (stored) {
@@ -495,6 +505,10 @@ export async function resolveArtworkUri(song: {
         return uri;
       }
     }
+  }
+
+  if (options.folderArtwork === false) {
+    return null;
   }
 
   try {

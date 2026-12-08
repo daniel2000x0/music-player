@@ -10,7 +10,7 @@ import { runInTransaction } from '@/data/db/transaction';
  * Nunca se borran datos del usuario en una migración.
  */
 
-export const DATABASE_VERSION = 15;
+export const DATABASE_VERSION = 17;
 
 const V1 = `
 CREATE TABLE IF NOT EXISTS artists (
@@ -173,6 +173,40 @@ CREATE TABLE IF NOT EXISTS audiobook_progress (
   duration_seconds REAL NOT NULL DEFAULT 0,
   completed        INTEGER NOT NULL DEFAULT 0,
   updated_at       INTEGER NOT NULL
+);
+`;
+
+/**
+ * V16: biblioteca híbrida (archivo único y multicapítulo).
+ *
+ * LÓGICA: la tabla `audiobooks` de V15 sigue siendo la entidad del libro. Se
+ * añaden columnas aditivas para describir el tipo (`single_file` /
+ * `multi_chapter` / `unknown`), el origen (`scan` / `manual` / `import`), la
+ * evidencia de clasificación y el estado manual. `audiobook_files` guarda el
+ * inventario de archivos que forman el libro, aunque los capítulos reproducibles
+ * sigan siendo `songs` (con `song_id` opcional para enlazarlos sin duplicar
+ * ids, favoritos ni playlists).
+ *
+ * Nada de esto borra ni reescribe datos existentes: las columnas nuevas tienen
+ * valores por defecto y los libros de V15 se consideran multicapítulo.
+ */
+const V16_AUDIOBOOK_FILES = `
+CREATE TABLE IF NOT EXISTS audiobook_files (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  audiobook_id      INTEGER NOT NULL REFERENCES audiobooks(id) ON DELETE CASCADE,
+  song_id           INTEGER REFERENCES songs(id) ON DELETE SET NULL,
+  file_uri          TEXT NOT NULL,
+  file_name         TEXT NOT NULL,
+  chapter_title     TEXT,
+  chapter_number    INTEGER,
+  track_index       INTEGER,
+  duration          REAL NOT NULL DEFAULT 0,
+  file_size         INTEGER,
+  mime_type         TEXT,
+  format            TEXT,
+  playback_position REAL NOT NULL DEFAULT 0,
+  created_at        INTEGER NOT NULL,
+  UNIQUE(audiobook_id, file_uri)
 );
 `;
 
@@ -472,6 +506,84 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   if (!(await columnExists('songs', 'is_audiobook'))) {
     await db.runAsync('ALTER TABLE songs ADD COLUMN is_audiobook INTEGER NOT NULL DEFAULT 0');
   }
+
+  // V16: clasificación híbrida (TYPE A / TYPE B) e inventario de archivos.
+  if (!(await tableExists('audiobook_files'))) {
+    await db.execAsync(V16_AUDIOBOOK_FILES);
+  }
+  const audiobookColumns: [string, string][] = [
+    ['description', 'ALTER TABLE audiobooks ADD COLUMN description TEXT'],
+    [
+      'audiobook_type',
+      "ALTER TABLE audiobooks ADD COLUMN audiobook_type TEXT NOT NULL DEFAULT 'multi_chapter'",
+    ],
+    ['total_duration', 'ALTER TABLE audiobooks ADD COLUMN total_duration REAL NOT NULL DEFAULT 0'],
+    [
+      'source_type',
+      "ALTER TABLE audiobooks ADD COLUMN source_type TEXT NOT NULL DEFAULT 'scan'",
+    ],
+    ['source_uri', 'ALTER TABLE audiobooks ADD COLUMN source_uri TEXT'],
+    ['detection_method', 'ALTER TABLE audiobooks ADD COLUMN detection_method TEXT'],
+    [
+      'detection_confidence',
+      'ALTER TABLE audiobooks ADD COLUMN detection_confidence REAL NOT NULL DEFAULT 0',
+    ],
+    [
+      'manually_classified',
+      'ALTER TABLE audiobooks ADD COLUMN manually_classified INTEGER NOT NULL DEFAULT 0',
+    ],
+    ['last_played_at', 'ALTER TABLE audiobooks ADD COLUMN last_played_at INTEGER'],
+  ];
+  for (const [column, sql] of audiobookColumns) {
+    if (!(await columnExists('audiobooks', column))) {
+      await db.runAsync(sql);
+    }
+  }
+  /**
+   * V17: portada propia por audiolibro.
+   *
+   * LÓGICA: `artwork_manual` protege una portada elegida por el usuario de la
+   * reconciliación automática. `artwork_checked_at` evita reextraer la portada
+   * de un libro que ya se verificó y no cambió. Ambas columnas son aditivas:
+   * los libros existentes quedan con `artwork_manual = 0` y
+   * `artwork_checked_at = NULL`, de modo que la primera pasada revalida su
+   * portada sin perder nada. NUNCA se borra ni reescribe una URI aquí.
+   */
+  const audiobookArtworkColumns: [string, string][] = [
+    [
+      'artwork_manual',
+      'ALTER TABLE audiobooks ADD COLUMN artwork_manual INTEGER NOT NULL DEFAULT 0',
+    ],
+    ['artwork_checked_at', 'ALTER TABLE audiobooks ADD COLUMN artwork_checked_at INTEGER'],
+  ];
+  for (const [column, sql] of audiobookArtworkColumns) {
+    if (!(await columnExists('audiobooks', column))) {
+      await db.runAsync(sql);
+    }
+  }
+  /**
+   * Relleno idempotente para libros creados por V15. La duración total se
+   * deriva de los capítulos reales y la última escucha del progreso; ambos
+   * `WHERE` evitan sobrescribir valores ya calculados.
+   */
+  await db.runAsync(
+    `UPDATE audiobooks
+        SET total_duration = (
+          SELECT COALESCE(SUM(s.duration), 0)
+            FROM songs s
+           WHERE s.audiobook_id = audiobooks.id
+        )
+      WHERE total_duration = 0`
+  );
+  await db.runAsync(
+    `UPDATE audiobooks
+        SET last_played_at = (
+          SELECT p.updated_at
+            FROM audiobook_progress p
+           WHERE p.audiobook_id = audiobooks.id
+        )
+      WHERE last_played_at IS NULL`
+  );
   if (!(await columnExists('songs', 'audiobook_manual'))) {
     await db.runAsync('ALTER TABLE songs ADD COLUMN audiobook_manual INTEGER NOT NULL DEFAULT 0');
   }
@@ -589,6 +701,24 @@ export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_songs_modification ON songs(modification_time)'
   );
   await db.execAsync('CREATE INDEX IF NOT EXISTS idx_songs_available ON songs(is_available)');
+  await db.execAsync(
+    'CREATE INDEX IF NOT EXISTS idx_audiobooks_type ON audiobooks(audiobook_type)'
+  );
+  await db.execAsync(
+    'CREATE INDEX IF NOT EXISTS idx_audiobooks_source ON audiobooks(source_type, source_uri)'
+  );
+  await db.execAsync(
+    'CREATE INDEX IF NOT EXISTS idx_audiobooks_artwork ON audiobooks(artwork_manual, artwork_checked_at)'
+  );
+  await db.execAsync(
+    'CREATE INDEX IF NOT EXISTS idx_audiobook_files_book ON audiobook_files(audiobook_id)'
+  );
+  await db.execAsync(
+    'CREATE INDEX IF NOT EXISTS idx_audiobook_files_uri ON audiobook_files(file_uri)'
+  );
+  await db.execAsync(
+    'CREATE INDEX IF NOT EXISTS idx_audiobook_files_song ON audiobook_files(song_id)'
+  );
 
   // Fusión idempotente de álbumes que en realidad son el mismo disco. No
   // depende de la versión: sin duplicados no escribe nada y repara bases ya
