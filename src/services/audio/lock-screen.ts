@@ -4,6 +4,7 @@ import type {
   AudioMetadata,
   AudioPlaylist,
 } from 'expo-audio';
+import { AppState } from 'react-native';
 
 import { AUDIO_CONFIG } from '@/services/audio/config';
 import { getCurrentSong, getPlaylist } from '@/services/audio/native-playlist';
@@ -47,6 +48,13 @@ let attempts = 0;
 let lastError: string | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let registered = false;
+/**
+ * ¿La reproducción pidió la sesión de medios? `clearLockScreenControls` lo
+ * apaga (stop explícito) para que volver al frente no recree la notificación de
+ * una cola detenida.
+ */
+let wanted = false;
+let appStateSubscription: { remove: () => void } | null = null;
 const healthListeners = new Set<(health: LockScreenHealth) => void>();
 
 function messageOf(error: unknown): string {
@@ -119,17 +127,53 @@ export function updateLockScreenMetadata(instance: AudioPlaylist, song: Song): v
   }
 }
 
-function tryRegister(instance: AudioPlaylist, song: Song): boolean {
+/**
+ * Android 12+ prohíbe iniciar servicios desde segundo plano y expo-audio hace
+ * `startService` dentro de `setActiveForLockScreen`, así que el nativo lanza
+ * `BackgroundServiceStartNotAllowedException`. Mientras la app está en
+ * background el intento se difiere hasta volver al frente.
+ */
+function isBackgrounded(): boolean {
+  return AppState.currentState === 'background';
+}
+
+/** Al volver al frente hay una oportunidad nueva: reintenta y sale de `degraded`. */
+function resumeLockScreen(): void {
+  if (IS_EXPO_GO || !wanted || registered) {
+    return;
+  }
+  const instance = getPlaylist();
+  const song = getCurrentSong();
+  if (instance && song) {
+    activateLockScreen(instance, song);
+  }
+}
+
+/** Suscribe una sola vez el cambio de estado de la app. */
+function watchAppState(): void {
+  appStateSubscription ??= AppState.addEventListener('change', (next) => {
+    if (next === 'active') {
+      resumeLockScreen();
+    }
+  });
+}
+
+type RegisterOutcome = 'ok' | 'deferred' | 'failed';
+
+function tryRegister(instance: AudioPlaylist, song: Song): RegisterOutcome {
   if (IS_EXPO_GO) {
-    return false;
+    return 'failed';
+  }
+  if (isBackgrounded()) {
+    return 'deferred';
   }
   try {
     instance.setActiveForLockScreen(true, lockScreenMetadata(song), LOCK_SCREEN_OPTIONS);
-    return true;
+    return 'ok';
   } catch (error) {
     lastError = messageOf(error);
     logError('audio/lock-screen', 'setActiveForLockScreen', error);
-    return false;
+    return 'failed';
   }
 }
 
@@ -176,7 +220,15 @@ function attempt(instance: AudioPlaylist, song: Song, resetAttempts: boolean): v
     return;
   }
 
-  if (tryRegister(instance, song)) {
+  const outcome = tryRegister(instance, song);
+  if (outcome === 'deferred') {
+    // No hubo intento real: no se registra error ni se consume backoff, y la
+    // sesión no queda degradada. `resumeLockScreen` abre un ciclo nuevo al
+    // volver al frente.
+    registered = false;
+    return;
+  }
+  if (outcome === 'ok') {
     registered = true;
     attempts = 0;
     lastError = null;
@@ -191,21 +243,22 @@ function attempt(instance: AudioPlaylist, song: Song, resetAttempts: boolean): v
 
 /** Punto de entrada al crear o reconstruir la cola: ciclo de reintentos nuevo. */
 export function activateLockScreen(instance: AudioPlaylist, song: Song): void {
+  wanted = true;
+  watchAppState();
   attempt(instance, song, true);
 }
 
 /**
- * Reactiva la notificación si se había retirado. Si la sesión está
- * `degraded`, se espera a una cola nueva para no repetir el backoff.
+ * Reactiva la notificación si se había retirado. Un `degraded` se reintenta
+ * con la siguiente reproducción (o al volver al frente), no queda clavado.
  */
 export function ensureLockScreenActive(): void {
   const instance = getPlaylist();
   if (!instance || registered) {
     return;
   }
-  if (status === 'degraded') {
-    return;
-  }
+  wanted = true;
+  watchAppState();
   const song = getCurrentSong();
   if (song) {
     activateLockScreen(instance, song);
@@ -215,6 +268,7 @@ export function ensureLockScreenActive(): void {
 /** Retira la notificación de medios y los controles del lock screen. */
 export function clearLockScreenControls(): void {
   cancelLockScreenRetry();
+  wanted = false;
   registered = false;
   if (status === 'active') {
     // La sesión ya no está registrada: `active` dejaría de ser cierto.

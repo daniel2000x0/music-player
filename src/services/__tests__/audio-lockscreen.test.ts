@@ -63,6 +63,7 @@ jest.mock('@/services/error-log.service', () => ({
 type Engine = typeof import('@/services/audio');
 
 let engine: Engine;
+let appState: typeof import('react-native').AppState;
 let audioMock: {
   __setLockScreenFailures: (value: number) => void;
   createAudioPlaylist: jest.Mock;
@@ -84,6 +85,8 @@ beforeEach(() => {
   // que el estado del lock screen no se filtre entre pruebas.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   engine = require('@/services/audio') as Engine;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  appState = require('react-native').AppState;
   audioMock.__setLockScreenFailures(0);
 });
 
@@ -175,5 +178,75 @@ describe('lock screen (C-01): reintentos en vez de desactivación permanente', (
 
     expect(lastInstance().setActiveForLockScreen).toHaveBeenCalledTimes(1);
     expect(engine.getLockScreenHealth().status).not.toBe('degraded');
+  });
+
+  /**
+   * Android 12+ prohíbe `startService` desde segundo plano: expo-audio lanza
+   * `BackgroundServiceStartNotAllowedException` al activar la sesión. El intento
+   * debe diferirse, no quemar el backoff ni dejar la sesión degradada.
+   */
+  it('difiere la activación en segundo plano y la resuelve al volver al frente', () => {
+    const listeners: ((state: string) => void)[] = [];
+    (appState.addEventListener as jest.Mock).mockImplementation(
+      (_event: string, listener: (state: string) => void) => {
+        listeners.push(listener);
+        return { remove: jest.fn() };
+      }
+    );
+    appState.currentState = 'background';
+
+    engine.startQueue([makeSong({ id: 7 })], {
+      startSongId: 7,
+      loop: 'none',
+      shuffle: false,
+    });
+
+    expect(lastInstance().setActiveForLockScreen).not.toHaveBeenCalled();
+    expect(engine.getLockScreenHealth()).toMatchObject({ status: 'unknown', attempts: 0 });
+
+    // Sin reintentos en segundo plano: no se consume el backoff.
+    jest.advanceTimersByTime(30_000);
+    expect(lastInstance().setActiveForLockScreen).not.toHaveBeenCalled();
+    expect(engine.getLockScreenHealth().attempts).toBe(0);
+
+    appState.currentState = 'active';
+    for (const listener of listeners) {
+      listener('active');
+    }
+
+    expect(lastInstance().setActiveForLockScreen).toHaveBeenCalledTimes(1);
+    expect(engine.getLockScreenHealth()).toMatchObject({ status: 'active', attempts: 0 });
+  });
+
+  it('sale de degraded y reintenta al volver al frente', () => {
+    const listeners: ((state: string) => void)[] = [];
+    (appState.addEventListener as jest.Mock).mockImplementation(
+      (_event: string, listener: (state: string) => void) => {
+        listeners.push(listener);
+        return { remove: jest.fn() };
+      }
+    );
+    audioMock.__setLockScreenFailures(-1);
+
+    engine.startQueue([makeSong({ id: 8 })], {
+      startSongId: 8,
+      loop: 'none',
+      shuffle: false,
+    });
+    jest.advanceTimersByTime(14_000);
+    expect(engine.getLockScreenHealth().status).toBe('degraded');
+
+    // El dispositivo vuelve a aceptar la sesión mientras la app está fuera.
+    appState.currentState = 'background';
+    for (const listener of listeners) {
+      listener('background');
+    }
+    audioMock.__setLockScreenFailures(0);
+    appState.currentState = 'active';
+    for (const listener of listeners) {
+      listener('active');
+    }
+
+    expect(engine.getLockScreenHealth()).toMatchObject({ status: 'active', attempts: 0 });
   });
 });
