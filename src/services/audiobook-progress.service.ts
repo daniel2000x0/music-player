@@ -21,7 +21,6 @@ const COMPLETION_MARGIN_SECONDS = 3;
 
 let started = false;
 let currentNodeId: number | null = null;
-let currentBookId: number | null = null;
 let lastSavedAt = 0;
 let lastSavedPosition = 0;
 
@@ -34,7 +33,7 @@ function resolveBookId(songId: number | null): number | null {
 }
 
 function save(force: boolean): void {
-  if (currentBookId === null || currentNodeId === null) {
+  if (currentNodeId === null) {
     return;
   }
   const now = Date.now();
@@ -45,10 +44,19 @@ function save(force: boolean): void {
   if (!force && Math.abs(position - lastSavedPosition) < 1) {
     return;
   }
+  // El libro se resuelve contra la biblioteca actual en cada escritura: un
+  // escaneo o una reclasificación puede haber borrado el libro (o movido el
+  // capítulo) mientras suena, y el id cacheado dejaba de existir en
+  // `audiobooks` (violación de clave foránea).
+  const bookId = resolveBookId(currentNodeId);
+  if (bookId === null) {
+    lastSavedAt = now;
+    return;
+  }
   const duration = getPlaybackDuration();
   const completed = duration > 0 && position >= duration - COMPLETION_MARGIN_SECONDS;
   const progress = {
-    audiobookId: currentBookId,
+    audiobookId: bookId,
     songId: currentNodeId,
     positionSeconds: position,
     durationSeconds: duration,
@@ -85,7 +93,6 @@ export function startAudiobookProgressTracking(): () => void {
     // Cambio de pista: cierra la anterior antes de mover el puntero.
     flush();
     currentNodeId = songId;
-    currentBookId = resolveBookId(songId);
     lastSavedAt = 0;
     lastSavedPosition = 0;
   });
@@ -99,7 +106,6 @@ export function startAudiobookProgressTracking(): () => void {
   // Estado inicial por si la música ya estaba sonando al montar la app.
   const initial = usePlayerStore.getState();
   currentNodeId = initial.currentSong?.id ?? null;
-  currentBookId = resolveBookId(currentNodeId);
 
   return () => {
     unsubscribePlayer();
