@@ -39,9 +39,16 @@ export const errorLogRepository = {
   /** Sucesos más recientes primero, opcionalmente filtrados por nivel. */
   async list(level?: ErrorLogLevel): Promise<ErrorLogEntry[]> {
     const db = await getDatabase();
-    const rows = await db.getAllAsync<
-      ErrorLogEntry & { level: string; occurrences: number }
-    >(
+    const rows = await db.getAllAsync<{
+      id: number;
+      level: string;
+      scope: string;
+      action: string;
+      message: string;
+      occurrences: number;
+      first_seen_at: number;
+      last_seen_at: number;
+    }>(
       level
         ? `SELECT id, level, scope, action, message, occurrences, first_seen_at, last_seen_at
            FROM error_logs
@@ -54,7 +61,19 @@ export const errorLogRepository = {
            LIMIT ?`,
       ...(level ? [level, ERROR_LOGS_LIMIT] : [ERROR_LOGS_LIMIT])
     );
-    return rows.map((row) => ({ ...row, level: row.level as ErrorLogLevel }));
+    // SQLite devuelve columnas en snake_case; la UI y el tipo público usan
+    // camelCase. Sin este mapeo las fechas llegaban `undefined` y la pantalla
+    // las formateaba como NaN.
+    return rows.map((row) => ({
+      id: row.id,
+      level: row.level as ErrorLogLevel,
+      scope: row.scope,
+      action: row.action,
+      message: row.message,
+      occurrences: row.occurrences,
+      firstSeenAt: row.first_seen_at,
+      lastSeenAt: row.last_seen_at,
+    }));
   },
 
   async count(): Promise<number> {

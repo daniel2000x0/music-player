@@ -83,7 +83,12 @@ describe('errorLogRepository.list', () => {
       action: 'setActive',
       message: 'sin dispositivo',
       occurrences: 2,
+      firstSeenAt: 100,
+      lastSeenAt: 200,
     });
+    // La UI formatea `lastSeenAt`; si el mapeo se pierde, muestra NaN.
+    expect(entries[0]).not.toHaveProperty('first_seen_at');
+    expect(entries[0]).not.toHaveProperty('last_seen_at');
     const sql = mockFake.db.getAllAsync.mock.calls[0][0] as string;
     expect(sql).toContain('ORDER BY last_seen_at DESC');
     expect(sql).not.toContain('WHERE level = ?');
