@@ -207,6 +207,28 @@ describe('runLibraryScan: incremental', () => {
     expect(report).toMatchObject({ unchanged: 1, added: 0, updated: 0, missing: 0 });
   });
 
+  it('no relee una pista cuyo único cambio aparente es la caja del nombre', async () => {
+    // Caso real: `enumerateDeviceAudio` entrega `displayName` con su grafía y
+    // `getScanState` deduce el nombre de la URI ya en minúsculas.
+    mockedEnumerate.mockResolvedValueOnce([
+      { mediaId: 'igual', modificationTime: 100, filename: 'Canción.mp3' },
+    ]);
+    mockedGetScanState.mockResolvedValueOnce([
+      {
+        mediaId: 'igual',
+        modificationTime: 100,
+        isAvailable: true,
+        filename: 'canción.mp3',
+      },
+    ]);
+
+    const report = await runLibraryScan();
+
+    expect(mockedRead).not.toHaveBeenCalled();
+    expect(mockedUpsert).not.toHaveBeenCalled();
+    expect(report).toMatchObject({ unchanged: 1, added: 0, updated: 0 });
+  });
+
   it('propaga las portadas reparadas para que la UI recargue', async () => {
     mockedEnumerate.mockResolvedValueOnce([device('igual', 100)]);
     mockedGetScanState.mockResolvedValueOnce([

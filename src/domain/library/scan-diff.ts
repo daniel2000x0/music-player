@@ -8,13 +8,16 @@
  * - `added`: pistas nuevas o guardadas como no disponibles que reaparecen.
  *   Se releen y se reactivan conservando favoritos, historial y playlists.
  * - `updated`: pistas cuyo `modificationTime` cambió (o cuya fecha aún no se
- *   había guardado tras la migración).
- * - `unchanged`: pistas con la misma fecha; no se vuelven a leer.
+ *   había guardado tras la migración). Si el proveedor omite la fecha de una
+ *   pista concreta, solo esa pista se relee: no se degrada toda la biblioteca.
+ * - `unchanged`: pistas con la misma fecha y el mismo nombre; no se vuelven a
+ *   leer.
  * - `missing`: pistas guardadas que la mediateca ya no anuncia. No se borran:
  *   se marcan como no disponibles para conservar los datos del usuario.
  *
- * `mode` cae a `full` cuando el proveedor no expone `modificationTime`
- * (`null` o `0`). En ese caso no hay forma de comparar y se relee todo.
+ * `mode` cae a `full` (solo informativo, para el resumen) cuando el proveedor
+ * no expone `modificationTime` (`null` o `0`) en alguna pista; la decisión de
+ * releer se toma pista por pista.
  */
 
 /** Pista tal como la anuncia la consulta liviana de la mediateca. */
@@ -53,10 +56,27 @@ export type ScanDiff = {
   missing: string[];
 };
 
+/** `true` si la fecha de modificación sirve para comparar (no nula ni vacía). */
+function hasUsableModificationTime(value: number | null | undefined): value is number {
+  return typeof value === 'number' && value > 0;
+}
+
+/**
+ * Normaliza el nombre para comparar.
+ *
+ * LÓGICA: la mediateca entrega `displayName` con su grafía original, mientras
+ * que la ruta guardada se deduce con `filenameFromUri`, que la pasa a
+ * minúsculas. Sin normalizar ambos lados, cualquier pista con mayúsculas se
+ * marcaría como renombrada en cada escaneo y se releería toda la biblioteca.
+ */
+function normalizeFilename(name: string | null | undefined): string | null {
+  return name ? name.toLowerCase() : null;
+}
+
 /** `true` si todas las pistas traen una fecha de modificación utilizable. */
 export function supportsIncrementalScan(tracks: Iterable<DeviceTrack>): boolean {
   for (const track of tracks) {
-    if (typeof track.modificationTime !== 'number' || track.modificationTime <= 0) {
+    if (!hasUsableModificationTime(track.modificationTime)) {
       return false;
     }
   }
@@ -93,22 +113,27 @@ export function diffScan(
       added.push(track.mediaId);
       continue;
     }
-    if (mode === 'full') {
+    // Sin fecha comparable en algún lado (BD migrada o proveedor que la omite):
+    // se relee SOLO esta pista. Antes, una sola pista sin fecha degradaba toda
+    // la biblioteca a `full` y se releía todo en cada arranque.
+    if (
+      !hasUsableModificationTime(track.modificationTime) ||
+      !hasUsableModificationTime(previous.modificationTime)
+    ) {
       updated.push(track.mediaId);
       continue;
     }
-    // Sin fecha guardada (BD migrada) o con otra fecha: se relee una vez.
-    if (
-      typeof previous.modificationTime !== 'number' ||
-      previous.modificationTime !== track.modificationTime
-    ) {
+    if (previous.modificationTime !== track.modificationTime) {
       updated.push(track.mediaId);
       continue;
     }
     // Un renombrado con el mismo `mediaId` NO cambia la fecha de modificación.
     // Comparar el nombre que da la mediateca permite refrescar la URI sin
-    // leer el archivo de todas las pistas en cada arranque.
-    if (track.filename && previous.filename && track.filename !== previous.filename) {
+    // leer el archivo de todas las pistas en cada arranque. Ambos lados se
+    // normalizan: el guardado ya viene en minúsculas desde `filenameFromUri`.
+    const deviceFilename = normalizeFilename(track.filename);
+    const storedFilename = normalizeFilename(previous.filename);
+    if (deviceFilename && storedFilename && deviceFilename !== storedFilename) {
       updated.push(track.mediaId);
       continue;
     }

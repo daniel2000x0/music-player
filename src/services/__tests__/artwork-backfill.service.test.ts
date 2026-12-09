@@ -142,6 +142,15 @@ describe('repairMissingArtwork', () => {
     expect(mockedResolveUri).not.toHaveBeenCalled();
   });
 
+  it('valida una portada compartida una sola vez aunque haya muchas pistas', async () => {
+    const shared = 'file:///documents/artwork/album.jpg';
+    mockedStored.mockResolvedValue([stored(1, shared), stored(2, shared), stored(3, shared)]);
+    mockedIsUsable.mockResolvedValue(true);
+
+    await expect(repairMissingArtwork()).resolves.toEqual({ checked: 0, resolved: 0 });
+    expect(mockedIsUsable).toHaveBeenCalledTimes(1);
+  });
+
   it('continúa si falla la reparación de una URI', async () => {
     mockedStored.mockResolvedValue([
       stored(1, 'file:///cache/a.jpg'),

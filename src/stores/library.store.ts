@@ -63,8 +63,12 @@ type LibraryState = {
   hydrate: () => Promise<void>;
   refresh: () => Promise<void>;
   sync: () => Promise<void>;
-  /** Ejecuta (o comparte) el pipeline de escaneo; `null` si la mediateca falló. */
-  scanOnce: () => Promise<ScanReport | null>;
+  /**
+   * Ejecuta (o comparte) el pipeline de escaneo; `null` si la mediateca falló.
+   * En modo `silent` solo publica progreso cuando hay trabajo real, para que un
+   * arranque sin cambios no muestre el banner.
+   */
+  scanOnce: (options?: { silent?: boolean }) => Promise<ScanReport | null>;
   /** Relee la portada de las canciones que no la muestran (`FASE 5.1`). */
   backfillArtwork: () => Promise<ArtworkBackfillReport>;
   requestAccess: () => Promise<void>;
@@ -173,6 +177,26 @@ async function reloadAfterEdit(): Promise<
 }
 
 let scanPromise: Promise<ScanReport | null> | null = null;
+
+/** Fases que implican trabajo real sobre la biblioteca guardada. */
+const WORK_PHASES: ReadonlySet<ScanProgress['phase']> = new Set([
+  'hydrate',
+  'persist',
+  'prune',
+  'backfill',
+]);
+
+/**
+ * `true` solo cuando la fase tiene elementos pendientes.
+ *
+ * LÓGICA: una sincronización silenciosa emite `enumerate`/`diff`/`done` y un
+ * `hydrate` con `total = 0` aunque no haya nada que hacer. Publicar eso enciende
+ * el banner con «Leyendo metadatos (0 de 0)». En modo silencioso solo se pinta
+ * el progreso de fases con trabajo real y conteo positivo.
+ */
+function hasRealScanWork(progress: ScanProgress): boolean {
+  return WORK_PHASES.has(progress.phase) && progress.total > 0;
+}
 
 /** Publica un fallo en el canal de avisos en vez de dejarlo solo en logs. */
 function notifyFailure(
@@ -290,19 +314,31 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
    * corre en segundo plano y un refresh manual durante ese tiempo comparte
    * el mismo trabajo en vuelo en lugar de duplicarlo.
    */
-  scanOnce: async () => {
+  scanOnce: async (options) => {
     if (scanPromise) {
       return scanPromise;
     }
+    const silent = options?.silent ?? false;
     scanPromise = (async () => {
-      set({ scanProgress: { phase: 'enumerate', processed: 0, total: 0 } });
+      // En modo silencioso no se enciende el banner con las fases baratas
+      // (enumerar/comparar): solo se publica cuando hay pistas o portadas que
+      // procesar. Un arranque sin cambios termina sin mostrar nada.
+      const publish = (progress: ScanProgress): void => {
+        if (silent && !hasRealScanWork(progress)) {
+          return;
+        }
+        set({ scanProgress: progress });
+      };
+      if (!silent) {
+        set({ scanProgress: { phase: 'enumerate', processed: 0, total: 0 } });
+      }
       try {
         const { audiobookAutoDetect, audiobookThresholdMinutes } =
           useSettingsStore.getState();
-        const report = await runLibraryScan(
-          (scanProgress) => set({ scanProgress }),
-          { audiobookAutoDetect, audiobookThresholdMinutes }
-        );
+        const report = await runLibraryScan(publish, {
+          audiobookAutoDetect,
+          audiobookThresholdMinutes,
+        });
         if (report) {
           set({ lastScanReport: report });
         }
@@ -424,8 +460,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
    * Sincronización automática: silenciosa (no toca `isScanning`).
    *
    * LÓGICA: el pipeline es incremental por `modificationTime`, así que un
-   * arranque sin cambios no relee etiquetas ni portadas. El progreso se
-   * publica igual para que el arranque en frío tenga fase y conteo (`UI-06`).
+   * arranque sin cambios no relee etiquetas ni portadas. El progreso se publica
+   * en modo silencioso: solo aparece el banner cuando hay trabajo real (`UI-06`),
+   * de modo que una sincronización sin cambios termina sin mensajes.
    */
   sync: async () => {
     if (get().isSyncing) {
@@ -438,7 +475,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       set({ hasPermission: granted });
       let changed = false;
       if (granted) {
-        const report = await get().scanOnce();
+        const report = await get().scanOnce({ silent: true });
         changed = report ? scanReportHasChanges(report) : false;
         if (changed || get().songs.length > 0) {
           // La importación heredada es idempotente y barata tras la primera

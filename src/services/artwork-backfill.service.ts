@@ -81,11 +81,16 @@ export type AlbumArtworkRepairReport = {
 export async function repairMissingArtwork(): Promise<ArtworkRepairReport> {
   const stored = await songRepository.getStoredArtworkUris();
   const broken = new Map<string, (typeof stored)[number]>();
+  // Deduplica por URI ya verificada, no solo por las rotas: todas las pistas de
+  // un álbum comparten la misma portada, así que validar la imagen una vez por
+  // URI evita abrir el archivo N veces en cada escaneo.
+  const checked = new Set<string>();
 
   for (const row of stored) {
-    if (broken.has(row.artworkUri)) {
+    if (checked.has(row.artworkUri)) {
       continue;
     }
+    checked.add(row.artworkUri);
     // Un archivo corrupto también sale negro: se trata como roto para que
     // `resolveArtworkUri` vuelva a extraerlo del audio en esta misma pasada.
     if (!(await isUsableArtworkUri(row.artworkUri))) {
