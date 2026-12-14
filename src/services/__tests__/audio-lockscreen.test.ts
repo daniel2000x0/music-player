@@ -218,8 +218,7 @@ describe('lock screen (C-01): reintentos en vez de desactivación permanente', (
     expect(engine.getLockScreenHealth()).toMatchObject({ status: 'active', attempts: 0 });
   });
 
-  it('sale de degraded y reintenta al volver al frente', () => {
-    const listeners: ((state: string) => void)[] = [];
+  it('sale de degraded y reintenta al volver al frente', () => {    const listeners: ((state: string) => void)[] = [];
     (appState.addEventListener as jest.Mock).mockImplementation(
       (_event: string, listener: (state: string) => void) => {
         listeners.push(listener);
@@ -248,5 +247,44 @@ describe('lock screen (C-01): reintentos en vez de desactivación permanente', (
     }
 
     expect(engine.getLockScreenHealth()).toMatchObject({ status: 'active', attempts: 0 });
+  });
+
+  /**
+   * Android 13+ crea el servicio aunque `POST_NOTIFICATIONS` esté denegado,
+   * pero la notificación queda oculta. Al conceder el permiso hay que volver a
+   * publicar la sesión: no alcanza con esperar al siguiente cambio de pista.
+   */
+  it('vuelve a publicar la notificación cuando se concede el permiso', () => {
+    engine.startQueue([makeSong({ id: 9 })], {
+      startSongId: 9,
+      loop: 'none',
+      shuffle: false,
+    });
+    expect(lastInstance().setActiveForLockScreen).toHaveBeenCalledTimes(1);
+
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { restoreLockScreenControls } = require('@/services/audio/lock-screen') as {
+      restoreLockScreenControls: () => void;
+    };
+    restoreLockScreenControls();
+
+    expect(lastInstance().setActiveForLockScreen).toHaveBeenCalledTimes(2);
+  });
+
+  it('no resucita la notificación de una cola detenida', () => {
+    engine.startQueue([makeSong({ id: 10 })], {
+      startSongId: 10,
+      loop: 'none',
+      shuffle: false,
+    });
+    engine.stopPlayback();
+
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { restoreLockScreenControls } = require('@/services/audio/lock-screen') as {
+      restoreLockScreenControls: () => void;
+    };
+    restoreLockScreenControls();
+
+    expect(lastInstance().setActiveForLockScreen).toHaveBeenCalledTimes(1);
   });
 });

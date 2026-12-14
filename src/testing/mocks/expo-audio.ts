@@ -59,6 +59,7 @@ let audioModeFailures = 0;
 /** `-1` rechaza siempre; `> 0` rechaza esa cantidad de veces; `0` funciona. */
 let seekFailures = 0;
 let notificationsGranted = true;
+let notificationsCanAskAgain = true;
 let instances: FakePlaylist[] = [];
 
 export function __reset(): void {
@@ -66,6 +67,7 @@ export function __reset(): void {
   audioModeFailures = 0;
   seekFailures = 0;
   notificationsGranted = true;
+  notificationsCanAskAgain = true;
   instances = [];
   createAudioPlaylist.mockClear();
   setAudioModeAsync.mockClear();
@@ -94,6 +96,11 @@ export function __setSeekFailures(value: number): void {
 
 export function __setNotificationPermission(granted: boolean): void {
   notificationsGranted = granted;
+}
+
+/** `false` simula el bloqueo permanente de Android tras varios rechazos. */
+export function __setNotificationCanAskAgain(canAskAgain: boolean): void {
+  notificationsCanAskAgain = canAskAgain;
 }
 
 export const createAudioPlaylist = jest.fn((options: FakePlaylistOptions): FakePlaylist => {
@@ -187,7 +194,7 @@ export const setAudioModeAsync = jest.fn(async () => {
 
 export const requestNotificationPermissionsAsync = jest.fn(async () => ({
   granted: notificationsGranted,
-  canAskAgain: true,
+  canAskAgain: notificationsCanAskAgain,
   expires: 'never',
   status: notificationsGranted ? 'granted' : 'denied',
 }));

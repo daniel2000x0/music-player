@@ -249,6 +249,26 @@ export function activateLockScreen(instance: AudioPlaylist, song: Song): void {
 }
 
 /**
+ * Vuelve a registrar la sesión de medios tras conceder el permiso.
+ *
+ * Android 13+ crea el servicio aunque falte `POST_NOTIFICATIONS`, pero la
+ * notificación queda oculta: por eso no basta con esperar al siguiente cambio
+ * de pista, hay que volver a publicarla. Se respeta el stop explícito del
+ * usuario (`wanted` en `false`) para no resucitar una cola detenida.
+ */
+export function restoreLockScreenControls(): void {
+  if (!wanted) {
+    return;
+  }
+  const instance = getPlaylist();
+  const song = getCurrentSong();
+  if (!instance || !song) {
+    return;
+  }
+  activateLockScreen(instance, song);
+}
+
+/**
  * Reactiva la notificación si se había retirado. Un `degraded` se reintenta
  * con la siguiente reproducción (o al volver al frente), no queda clavado.
  */
