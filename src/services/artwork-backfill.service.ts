@@ -6,6 +6,8 @@ import {
 import type { ScanProgress } from '@/domain/library/scan-progress';
 import {
   EXTRACTION_CONCURRENCY,
+  ensureArtworkVariants,
+  isManagedArtworkUri,
   isUsableArtworkUri,
   resolveAlbumArtwork,
   resolveArtworkUri,
@@ -85,6 +87,8 @@ export async function repairMissingArtwork(): Promise<ArtworkRepairReport> {
   // un álbum comparten la misma portada, así que validar la imagen una vez por
   // URI evita abrir el archivo N veces en cada escaneo.
   const checked = new Set<string>();
+  /** Portadas gestionadas y usables a las que les faltan variantes optimizadas. */
+  const optimizable: string[] = [];
 
   for (const row of stored) {
     if (checked.has(row.artworkUri)) {
@@ -95,6 +99,20 @@ export async function repairMissingArtwork(): Promise<ArtworkRepairReport> {
     // `resolveArtworkUri` vuelva a extraerlo del audio en esta misma pasada.
     if (!(await isUsableArtworkUri(row.artworkUri))) {
       broken.set(row.artworkUri, row);
+    } else if (isManagedArtworkUri(row.artworkUri)) {
+      optimizable.push(row.artworkUri);
+    }
+  }
+
+  // Migración perezosa y acotada: las portadas ya guardadas antes de existir
+  // las variantes se optimizan aquí sin releer audio. Es idempotente —cuando la
+  // variante existe solo se comprueban dos `exists`— y no bloquea la UI porque
+  // el barrido ya corre en segundo plano dentro del escaneo.
+  if (optimizable.length > 0) {
+    try {
+      await mapLimit(optimizable, EXTRACTION_CONCURRENCY, (uri) => ensureArtworkVariants(uri));
+    } catch (error) {
+      logError('artwork-backfill', 'optimize-variants', error);
     }
   }
 

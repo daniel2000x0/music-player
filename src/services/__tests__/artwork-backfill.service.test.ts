@@ -32,6 +32,8 @@ jest.mock('@/data/repositories/song.repository', () => ({
 
 jest.mock('@/services/artwork.service', () => ({
   EXTRACTION_CONCURRENCY: 2,
+  ensureArtworkVariants: jest.fn(async () => true),
+  isManagedArtworkUri: jest.fn(() => true),
   resolveAlbumArtwork: jest.fn(async () => null),
   resolveArtworkUri: jest.fn(async () => null),
   isUsableArtworkUri: jest.fn(async () => true),
