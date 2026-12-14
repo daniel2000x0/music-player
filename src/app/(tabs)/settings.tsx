@@ -689,6 +689,20 @@ export default function SettingsScreen() {
           <ThemedText type="small" themeColor="textSecondary">
             {tr('Se actualizan cuando cambian los permisos.')}
           </ThemedText>
+
+          {/* Si el permiso no está concedido, se ofrece el acceso directo a
+              Ajustes: tras varios rechazos el sistema ya no muestra el diálogo. */}
+          {Platform.OS === 'android' && !capabilities['playback.notifications'] ? (
+            <Pressable
+              onPress={() => void Linking.openSettings()}
+              accessibilityRole="button"
+              accessibilityLabel={tr('Abrir ajustes del sistema')}
+            >
+              <ThemedText type="smallBold" style={{ color: theme.accent }}>
+                {tr('Abrir ajustes')}
+              </ThemedText>
+            </Pressable>
+          ) : null}
         </View>
       </View>
 

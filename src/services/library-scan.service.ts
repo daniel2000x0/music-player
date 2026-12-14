@@ -6,6 +6,7 @@ import type { ScanProgress } from '@/domain/library/scan-progress';
 import type { ScanReport } from '@/domain/library/scan-report';
 import { runArtworkBackfill } from '@/services/artwork-backfill.service';
 import { assignAlbumArtwork, remapArtworkUri } from '@/services/artwork.service';
+import { reconcileAudiobookArtwork } from '@/services/audiobook-artwork.service';
 import { computeContentKey } from '@/services/content-key.service';
 import { logError } from '@/services/error-log.service';
 import { TAG_CONCURRENCY, enumerateDeviceAudio, readDeviceTrack } from '@/services/media.service';
@@ -120,6 +121,12 @@ export async function runLibraryScan(
   emitProgress(onProgress, { phase: 'diff', processed: 0, total: 0 });
   const stored = await songRepository.getScanState();
   const diff = diffScan(device, stored);
+  /**
+   * Pistas cuya portada puede haber cambiado: las nuevas, las modificadas y
+   * las reubicadas. Sus libros se revalidan al final del escaneo para que un
+   * cambio de archivo no deje una portada vieja o prestada.
+   */
+  const changedMediaIds = new Set<string>([...diff.added, ...diff.updated]);
   const deviceById = new Map(device.map((track) => [track.mediaId, track]));
   // `added` y `updated` ya vienen sin duplicados y en orden de la mediateca.
   const pending = [...diff.added, ...diff.updated]
@@ -232,6 +239,7 @@ export async function runLibraryScan(
       }
       relocatedOld.add(oldMediaId);
       relocatedNew.add(nextMediaId);
+      changedMediaIds.add(nextMediaId);
 
       if (oldArtworkUri && oldArtworkUri !== artworkUri) {
         try {
@@ -309,6 +317,21 @@ export async function runLibraryScan(
       artworkReport.resolved + artworkReport.repaired + artworkReport.albumsRepaired;
   } catch (error) {
     logError('library-scan', 'artwork-backfill', error);
+  }
+
+  /**
+   * Reconciliación final de portadas de audiolibros. Corre después del
+   * barrido de carátulas porque la portada del libro manda: el libro decide
+   * su imagen con sus propios capítulos y la replica en ellos. Los libros con
+   * portada manual no se tocan y los ya verificados sin cambios se omiten.
+   */
+  try {
+    const artworkReport = await reconcileAudiobookArtwork({
+      dirtyMediaIds: [...changedMediaIds],
+    });
+    artworkRepairs += artworkReport.updated + artworkReport.cleared;
+  } catch (error) {
+    logError('library-scan', 'audiobook-artwork', error);
   }
 
   const finishedAt = Date.now();

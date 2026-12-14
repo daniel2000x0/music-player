@@ -32,6 +32,8 @@ jest.mock('@/data/repositories/song.repository', () => ({
 
 jest.mock('@/services/artwork.service', () => ({
   EXTRACTION_CONCURRENCY: 2,
+  ensureArtworkVariants: jest.fn(async () => true),
+  isManagedArtworkUri: jest.fn(() => true),
   resolveAlbumArtwork: jest.fn(async () => null),
   resolveArtworkUri: jest.fn(async () => null),
   isUsableArtworkUri: jest.fn(async () => true),
@@ -140,6 +142,15 @@ describe('repairMissingArtwork', () => {
 
     await expect(repairMissingArtwork()).resolves.toEqual({ checked: 0, resolved: 0 });
     expect(mockedResolveUri).not.toHaveBeenCalled();
+  });
+
+  it('valida una portada compartida una sola vez aunque haya muchas pistas', async () => {
+    const shared = 'file:///documents/artwork/album.jpg';
+    mockedStored.mockResolvedValue([stored(1, shared), stored(2, shared), stored(3, shared)]);
+    mockedIsUsable.mockResolvedValue(true);
+
+    await expect(repairMissingArtwork()).resolves.toEqual({ checked: 0, resolved: 0 });
+    expect(mockedIsUsable).toHaveBeenCalledTimes(1);
   });
 
   it('continúa si falla la reparación de una URI', async () => {

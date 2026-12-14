@@ -69,6 +69,8 @@ export function ScreenShell({
           <ThemedText
             type="subtitle"
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.62}
             accessibilityRole="header"
             style={[styles.title, narrowTitle && styles.titleNarrow]}>
             {title}

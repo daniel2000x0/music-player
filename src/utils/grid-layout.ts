@@ -50,22 +50,45 @@ const MAX_COLUMNS: Record<ViewMode, number> = {
 const MAX_TILE = 160;
 
 /**
+ * Ajustes por pantalla. Las portadas de audiolibro necesitan celdas más
+ * anchas que un icono musical para que quepan autor, narrador y progreso.
+ */
+export type GridLayoutOptions = {
+  minColumns?: number;
+  maxColumns?: number;
+  /** Ancho ideal de la celda. */
+  targetTile?: number;
+  /** Ancho a partir del cual se prefiere añadir otra columna. */
+  maxTile?: number;
+};
+
+/**
  * Columnas efectivas para el ancho disponible.
  *
  * LÓGICA: `VIEW_MODE_COLUMNS` es el mínimo del modo (3 o 4). El ancho se
  * reparte en el número de columnas que acerque cada celda a su tamaño
  * objetivo, sin bajar del mínimo ni superar el máximo. La última condición
  * evita celdas desproporcionadas si en el futuro crece `MaxContentWidth`.
+ * `options` permite que una pestaña (por ejemplo, audiolibros) use menos
+ * columnas y celdas más grandes.
  */
-function countColumns(mode: ViewMode, usable: number, gap: number): number {
+function countColumns(
+  mode: ViewMode,
+  usable: number,
+  gap: number,
+  options?: GridLayoutOptions
+): number {
   if (mode === 'list') {
     return 1;
   }
-  const base = VIEW_MODE_COLUMNS[mode];
-  const max = MAX_COLUMNS[mode];
-  const target = mode === 'compact' ? TARGET_COMPACT_TILE : TARGET_ICON_TILE;
+  const base = options?.minColumns ?? VIEW_MODE_COLUMNS[mode];
+  const max = options?.maxColumns ?? MAX_COLUMNS[mode];
+  const target =
+    options?.targetTile ??
+    (mode === 'compact' ? TARGET_COMPACT_TILE : TARGET_ICON_TILE);
+  const maxTile = options?.maxTile ?? MAX_TILE;
   let columns = Math.max(base, Math.min(max, Math.round(usable / target) || base));
-  while (columns < max && (usable - gap * (columns - 1)) / columns > MAX_TILE) {
+  while (columns < max && (usable - gap * (columns - 1)) / columns > maxTile) {
     columns += 1;
   }
   return columns;
@@ -79,7 +102,11 @@ function countColumns(mode: ViewMode, usable: number, gap: number): number {
  * para no desbordar; lo que sobra (`resto`) se parte entre ambos lados con
  * `floor`/`ceil`, así la diferencia nunca supera 1 px y la suma es exacta.
  */
-export function getGridMetrics(mode: ViewMode, windowWidth: number): GridMetrics {
+export function getGridMetrics(
+  mode: ViewMode,
+  windowWidth: number,
+  options?: GridLayoutOptions
+): GridMetrics {
   const isGrid = mode !== 'list';
   const variant: GridMetrics['variant'] = isIconGrid(mode) ? 'icon' : 'block';
 
@@ -90,7 +117,7 @@ export function getGridMetrics(mode: ViewMode, windowWidth: number): GridMetrics
   // En pantallas estrechas se reduce el hueco para que las columnas sigan
   // respirando sin bajar de un tamaño táctil razonable.
   const gap = isGrid && windowWidth < 360 ? Spacing.sm : Spacing.lg;
-  const columns = countColumns(mode, usable, gap);
+  const columns = countColumns(mode, usable, gap, options);
   const minTile = variant === 'icon' ? MIN_ICON_TILE : MIN_BLOCK_TILE;
 
   const raw = columns > 0 ? (usable - gap * (columns - 1)) / columns : usable;

@@ -10,6 +10,12 @@ import {
 import { extractFlacArtwork } from '@/domain/artwork/flac';
 import { extractId3Artwork, parseId3TagSize } from '@/domain/artwork/id3';
 import { extractMp4Artwork } from '@/domain/artwork/mp4';
+import {
+  renderOptimizedVariant,
+  targetExtension,
+  validateArtworkBytes,
+  type ArtworkVariant,
+} from '@/services/artwork-processor.service';
 import { logError } from '@/services/error-log.service';
 import type { ScannedSong } from '@/types/song';
 import { mapLimit } from '@/utils/async';
@@ -40,6 +46,12 @@ import { mapLimit } from '@/utils/async';
  */
 
 const ARTWORK_DIRECTORY = 'artwork';
+/** Versioned generated-image dirs (cache only; original audio is never touched). */
+const ARTWORK_VARIANTS: Record<ArtworkVariant, string> = {
+  thumbnail: `${ARTWORK_DIRECTORY}/v1/thumbnail-256`,
+  player: `${ARTWORK_DIRECTORY}/v1/player-1000`,
+};
+const ARTWORK_VARIANT_EXTENSIONS = ['jpg', 'png'] as const;
 /** Techo de seguridad para tags ID3 gigantes. */
 const ID3_TAG_MAX_BYTES = 2 * 1024 * 1024;
 /** Techo de seguridad para imágenes embebidas absurdamente grandes. */
@@ -95,6 +107,10 @@ function artworkDirectory(): Directory {
   return new Directory(Paths.document, ARTWORK_DIRECTORY);
 }
 
+function artworkVariantDirectory(variant: ArtworkVariant): Directory {
+  return new Directory(Paths.document, ARTWORK_VARIANTS[variant]);
+}
+
 /** Directorio usado por versiones anteriores; solo se lee para migrar. */
 function legacyArtworkDirectory(): Directory {
   return new Directory(Paths.cache, ARTWORK_DIRECTORY);
@@ -109,13 +125,32 @@ function directoryPrefix(directory: Directory): string {
  * Los prefijos se calculan bajo demanda, no al cargar el módulo: en el bundle
  * de servidor de Expo Router (`Paths.document` no es un `Directory`) hacerlo
  * arriba tumbaba el servidor con `this.validatePath is not a function`.
+ * Una vez calculados se memorizan porque las rutas de la app no cambian y
+ * `getArtworkVariantUri` se llama en cada render de cada fila.
  */
+let artworkPrefixCache: string | null = null;
+let legacyArtworkPrefixCache: string | null = null;
+let variantPrefixCache: string[] | null = null;
+
 function artworkUriPrefix(): string {
-  return directoryPrefix(artworkDirectory());
+  return (artworkPrefixCache ??= directoryPrefix(artworkDirectory()));
+}
+
+function artworkVariantUriPrefix(variant: ArtworkVariant): string {
+  return directoryPrefix(artworkVariantDirectory(variant));
+}
+
+function artworkVariantUriPrefixes(): string[] {
+  if (variantPrefixCache === null) {
+    variantPrefixCache = (Object.keys(ARTWORK_VARIANTS) as ArtworkVariant[]).map(
+      artworkVariantUriPrefix
+    );
+  }
+  return variantPrefixCache;
 }
 
 function legacyArtworkUriPrefix(): string {
-  return directoryPrefix(legacyArtworkDirectory());
+  return (legacyArtworkPrefixCache ??= directoryPrefix(legacyArtworkDirectory()));
 }
 
 /** Normaliza cualquier identificador (mediaId o huella) a nombre de archivo. */
@@ -135,6 +170,18 @@ function cacheFileFor(key: string, mime: ArtworkMime): File {
   return new File(artworkDirectory(), `${safeId(key)}.${EXTENSION_BY_MIME[mime]}`);
 }
 
+function variantCacheFileFor(key: string, variant: ArtworkVariant, ext: 'jpg' | 'png'): File {
+  return new File(artworkVariantDirectory(variant), `${safeId(key)}.${ext}`);
+}
+
+function anyVariantCacheFile(key: string, variant: ArtworkVariant): File | null {
+  for (const ext of ARTWORK_VARIANT_EXTENSIONS) {
+    const file = variantCacheFileFor(key, variant, ext);
+    if (file.exists && file.size > 0) return file;
+  }
+  return null;
+}
+
 function legacyCacheFileFor(key: string, mime: ArtworkMime): File {
   return new File(legacyArtworkDirectory(), `${safeId(key)}.${EXTENSION_BY_MIME[mime]}`);
 }
@@ -148,7 +195,51 @@ function extensionOf(uri: string): string {
 
 /** `true` si la URI apunta a un archivo gestionado por la app. */
 export function isManagedArtworkUri(uri: string): boolean {
-  return uri.startsWith(artworkUriPrefix()) || uri.startsWith(legacyArtworkUriPrefix());
+  return (
+    uri.startsWith(artworkUriPrefix()) ||
+    uri.startsWith(legacyArtworkUriPrefix()) ||
+    artworkVariantUriPrefixes().some((prefix) => uri.startsWith(prefix))
+  );
+}
+
+function isManagedVariantUri(uri: string): boolean {
+  return artworkVariantUriPrefixes().some((prefix) => uri.startsWith(prefix));
+}
+
+function keyFromManagedUri(uri: string): string | null {
+  const clean = uri.split('?')[0];
+  const slash = clean.lastIndexOf('/');
+  if (slash === -1) return null;
+  const name = clean.slice(slash + 1);
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return null;
+  return name.slice(0, dot);
+}
+
+/** Map a stored/source artwork URI to a generated variant URI when available. */
+export function getArtworkVariantUri(
+  uri: string | null | undefined,
+  variant: ArtworkVariant
+): string | null | undefined {
+  if (!uri) return uri;
+  // Render-safe: en el bundle de servidor de Expo Router las rutas nativas
+  // pueden no existir; ante cualquier fallo se sirve la URI original.
+  try {
+    if (isManagedVariantUri(uri)) {
+      const key = keyFromManagedUri(uri);
+      if (!key) return uri;
+      return anyVariantCacheFile(key, variant)?.uri ?? uri;
+    }
+    if (uri.startsWith(artworkUriPrefix()) || uri.startsWith(legacyArtworkUriPrefix())) {
+      const key = keyFromManagedUri(uri);
+      if (!key) return uri;
+      return anyVariantCacheFile(key, variant)?.uri ?? uri;
+    }
+  } catch {
+    return uri;
+  }
+  // External folder/content URI: keep original (no original-file mutation).
+  return uri;
 }
 
 /**
@@ -186,6 +277,108 @@ async function storedArtworkFile(key: string): Promise<File | null> {
   return null;
 }
 
+async function readFilePrefix(file: File, length: number): Promise<Uint8Array | null> {
+  let handle: FileHandle | null = null;
+  try {
+    handle = file.open(FileMode.ReadOnly);
+    return await handle.readBytes(length);
+  } catch {
+    return null;
+  } finally {
+    handle?.close();
+  }
+}
+
+async function ensureVariantForSource(params: {
+  key: string;
+  sourceFile: File;
+  variant: ArtworkVariant;
+}): Promise<File | null> {
+  const existing = anyVariantCacheFile(params.key, params.variant);
+  if (existing) return existing;
+
+  let mime: ArtworkMime | null = null;
+  try {
+    const header = await readFilePrefix(params.sourceFile, 64);
+    mime = header ? sniffArtworkMime(header) : null;
+  } catch {
+    return null;
+  }
+  if (!mime) return null;
+
+  const rendered = await renderOptimizedVariant({
+    sourceUri: params.sourceFile.uri,
+    outputVariant: params.variant,
+    sourceMime: mime,
+  });
+  if (!rendered) return null;
+
+  const ext = targetExtension(rendered.format);
+  const target = variantCacheFileFor(params.key, params.variant, ext);
+  try {
+    const dir = artworkVariantDirectory(params.variant);
+    if (!dir.exists) {
+      dir.create({ intermediates: true, idempotent: true });
+    }
+    const renderedFile = new File(rendered.uri);
+    if (renderedFile.uri !== target.uri) {
+      await renderedFile.copy(target);
+      try {
+        renderedFile.delete();
+      } catch {
+        // temp file cleanup is best-effort
+      }
+    }
+    return target.exists && target.size > 0 ? target : null;
+  } catch (error) {
+    logError('artwork-service', `write-variant:${params.variant}`, error);
+    // Fall back to the rendered temp file location if copy failed but file exists.
+    try {
+      const renderedFile = new File(rendered.uri);
+      if (renderedFile.exists && renderedFile.size > 0) return renderedFile;
+    } catch {}
+    return null;
+  }
+}
+
+async function ensureVariantsForKey(key: string): Promise<void> {
+  const hasThumbnail = !!anyVariantCacheFile(key, 'thumbnail');
+  const hasPlayer = !!anyVariantCacheFile(key, 'player');
+  if (hasThumbnail && hasPlayer) return;
+
+  const source = await storedArtworkFile(key);
+  if (!source) return;
+  const jobs: Promise<unknown>[] = [];
+  if (!hasThumbnail) jobs.push(ensureVariantForSource({ key, sourceFile: source, variant: 'thumbnail' }));
+  if (!hasPlayer) jobs.push(ensureVariantForSource({ key, sourceFile: source, variant: 'player' }));
+  if (jobs.length > 0) await Promise.all(jobs);
+}
+
+/**
+ * Genera las variantes optimizadas de una portada ya almacenada si faltan.
+ *
+ * LÓGICA: es una optimización de caché, nunca una reextracción del audio. La
+ * URI debe ser gestionada (fuente o variante); se resuelve su clave estable y
+ * `ensureVariantsForKey` solo decodifica cuando falta algún archivo. Cuando
+ * ambas variantes ya existen, el coste es comprobar dos `exists`.
+ */
+export async function ensureArtworkVariants(uri: string | null | undefined): Promise<boolean> {
+  if (!uri || !isManagedArtworkUri(uri)) {
+    return false;
+  }
+  const key = keyFromManagedUri(uri);
+  if (!key) {
+    return false;
+  }
+  try {
+    await ensureVariantsForKey(key);
+  } catch (error) {
+    logError('artwork-service', 'ensure-variants-uri', error);
+    return false;
+  }
+  return !!anyVariantCacheFile(key, 'thumbnail') && !!anyVariantCacheFile(key, 'player');
+}
+
 /**
  * `true` si la URI guardada en SQLite debe repararse: apunta al caché antiguo
  * (aunque el archivo siga ahí), a un archivo gestionado borrado o a una portada
@@ -195,7 +388,7 @@ export function needsArtworkRepair(uri: string): boolean {
   if (uri.startsWith(legacyArtworkUriPrefix())) {
     return true;
   }
-  if (uri.startsWith(artworkUriPrefix())) {
+  if (uri.startsWith(artworkUriPrefix()) || isManagedVariantUri(uri)) {
     return !new File(uri).exists;
   }
   // Las portadas de carpeta no se copian: si el archivo desapareció, hay que
@@ -292,6 +485,12 @@ async function writeArtworkCache(
   key: string,
   artwork: EmbeddedArtwork
 ): Promise<string | null> {
+  const validation = validateArtworkBytes(artwork.data);
+  if (!validation.ok) {
+    logError('artwork-service', 'invalid-embedded-art', new Error(validation.reason ?? 'invalid'));
+    return null;
+  }
+
   const target = cacheFileFor(key, artwork.mime);
   try {
     const directory = artworkDirectory();
@@ -302,6 +501,13 @@ async function writeArtworkCache(
   } catch (error) {
     logError('artwork-service', 'write-cache', error);
     return null;
+  }
+
+  // Generate optimized variants as separate cache files (original audio untouched).
+  try {
+    await ensureVariantsForKey(key);
+  } catch (error) {
+    logError('artwork-service', 'generate-variants', error);
   }
 
   // La copia ya es persistente: retirar el duplicado del caché antiguo evita
@@ -425,29 +631,64 @@ export async function remapArtworkUri(params: {
     }
   }
 
-  const extension = extensionOf(oldUri);
+  // If DB somehow points at a variant, map it back to source key.
+  const sourceOldUri = isManagedVariantUri(oldUri)
+    ? (() => {
+        const key = keyFromManagedUri(oldUri);
+        if (!key) return oldUri;
+        // find any source file by key
+        for (const mime of ARTWORK_MIMES) {
+          const f = cacheFileFor(key, mime);
+          if (f.exists && f.size > 0) return f.uri;
+        }
+        return oldUri;
+      })()
+    : oldUri;
+
+  const extension = extensionOf(sourceOldUri);
   if (!ARTWORK_EXTENSIONS.has(extension)) {
     return null;
   }
-  const key = nextContentKey ?? nextMediaId;
-  const source = new File(oldUri);
-  const target = new File(artworkDirectory(), `${safeId(key)}.${extension}`);
+  const nextKey = nextContentKey ?? nextMediaId;
+  const source = new File(sourceOldUri);
+  const target = new File(artworkDirectory(), `${safeId(nextKey)}.${extension}`);
   if (!source.exists || source.size === 0) {
     return null;
   }
-  if (source.uri === target.uri) {
-    return source.uri;
-  }
 
+  const oldKey = keyFromManagedUri(sourceOldUri);
+  const nextKeySafe = safeId(nextKey);
   try {
-    if (!target.exists || target.size === 0) {
-      const directory = artworkDirectory();
-      if (!directory.exists) {
-        directory.create();
+    if (source.uri !== target.uri) {
+      if (!target.exists || target.size === 0) {
+        const directory = artworkDirectory();
+        if (!directory.exists) {
+          directory.create();
+        }
+        await source.copy(target);
       }
-      await source.copy(target, { overwrite: true });
+      try { source.delete(); } catch {}
     }
-    source.delete();
+
+    // Move generated variants (cache-only files) to keep them consistent.
+    if (oldKey && oldKey !== nextKeySafe) {
+      for (const variant of Object.keys(ARTWORK_VARIANTS) as ArtworkVariant[]) {
+        for (const ext of ARTWORK_VARIANT_EXTENSIONS) {
+          const from = variantCacheFileFor(oldKey, variant, ext);
+          if (!from.exists) continue;
+          const to = variantCacheFileFor(nextKey, variant, ext);
+          try {
+            const dir = artworkVariantDirectory(variant);
+            if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+            if (!to.exists || to.size === 0) await from.copy(to);
+            try { from.delete(); } catch {}
+          } catch {
+            // best-effort; variant can be regenerated
+          }
+        }
+      }
+    }
+
     return target.uri;
   } catch (error) {
     logError('artwork-service', 'remap-cache', error);
@@ -460,14 +701,25 @@ export async function remapArtworkUri(params: {
  * el del caché antiguo) si existe y, si no, prueba el arte embebido y luego el de
  * la carpeta.
  */
-export async function resolveArtworkUri(song: {
-  mediaId: string;
-  uri: string;
-  contentKey?: string | null;
-}): Promise<string | null> {
+export async function resolveArtworkUri(
+  song: {
+    mediaId: string;
+    uri: string;
+    contentKey?: string | null;
+  },
+  options: {
+    /**
+     * Permite el respaldo de imagen de carpeta. Se desactiva para audiolibros
+     * cuando varios libros comparten directorio: reutilizar el mismo
+     * `cover.jpg` haría que todos mostraran la portada de uno solo.
+     */
+    folderArtwork?: boolean;
+  } = {}
+): Promise<string | null> {
   const key = artworkKeyFor(song);
   const stored = await storedArtworkFile(key);
   if (stored) {
+    try { await ensureVariantsForKey(key); } catch (error) { logError('artwork-service', 'ensure-variants', error); }
     return stored.uri;
   }
 
@@ -477,6 +729,7 @@ export async function resolveArtworkUri(song: {
   if (song.contentKey && song.contentKey !== song.mediaId) {
     const byMediaId = await storedArtworkFile(song.mediaId);
     if (byMediaId) {
+      try { await ensureVariantsForKey(song.mediaId); } catch (error) { logError('artwork-service', 'ensure-variants-legacy-key', error); }
       return byMediaId.uri;
     }
   }
@@ -495,6 +748,10 @@ export async function resolveArtworkUri(song: {
         return uri;
       }
     }
+  }
+
+  if (options.folderArtwork === false) {
+    return null;
   }
 
   try {

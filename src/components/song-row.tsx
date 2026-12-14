@@ -3,21 +3,20 @@ import { memo, useCallback } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Artwork } from '@/components/artwork';
-import { AudioQualityBadge } from '@/components/audio-quality-badge';
 import { ThemedText } from '@/components/themed-text';
 import { MinTouchTarget, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { folderFromUri } from '@/services/media.service';
 import { usePlayerStore } from '@/stores/player.store';
 import type { Song } from '@/types/song';
-import { displayMetadata, formatDuration } from '@/utils/format';
+import { displayMetadata, normalizeAudioFormat } from '@/utils/format';
 import { useTranslation } from '@/hooks/use-translation';
 
 /**
- * Altura nominal de una fila: tres líneas de 20 px (título, artista y meta)
- * + dos `gap` de 2 + `marginTop` de 2 + padding vertical de 8×2 = 82 px.
+ * Altura nominal de una fila: carátula + padding vertical (8×2) = 68 px.
  * Debe ser la misma que usa `getItemLayout` en `SongList`.
  */
-export const SONG_ROW_HEIGHT = 82;
+export const SONG_ROW_HEIGHT = 76;
 
 export type SongRowProps = {
   /** Cola de reproducción al pulsar la fila. */
@@ -102,6 +101,9 @@ export const SongRow = memo(function SongRow({
     onMore?.(song);
   }, [onMore, song]);
 
+  const formatLabel = normalizeAudioFormat(song.fileFormat ?? song.uri)?.toUpperCase() ?? null;
+  const folderName = song.folder ?? folderFromUri(song.uri);
+
   return (
     <Pressable
       onPress={handlePress}
@@ -127,7 +129,7 @@ export const SongRow = memo(function SongRow({
         pressed && styles.pressed,
       ]}
     >
-      {/* Indicador de canción actual: refuerza el estado sin depender solo del color del título. */}
+      {/* Current-song indicator: reinforces state without relying on title color only. */}
       <View
         style={[
           styles.currentIndicator,
@@ -143,7 +145,7 @@ export const SongRow = memo(function SongRow({
         />
       ) : null}
 
-      <Artwork uri={song.artwork} size={52} />
+      <Artwork uri={song.artwork} size={56} radius={Radius.medium} />
 
       <View style={styles.info}>
         <ThemedText
@@ -159,80 +161,86 @@ export const SongRow = memo(function SongRow({
           type="small"
           numberOfLines={1}
           themeColor="textSecondary"
+          style={styles.artist}
         >
           {displayMetadata(song.artist)}
         </ThemedText>
 
-        {/* Duración y formato en la misma fila; primero el tiempo, luego la píldora. */}
-        <View style={styles.metaRow}>
+        <View style={styles.folderRow}>
+          <Ionicons name="folder-outline" size={12} color={theme.textSecondary} />
           <ThemedText
             type="small"
+            numberOfLines={1}
             themeColor="textSecondary"
-            style={styles.duration}
+            style={styles.folderText}
           >
-            {formatDuration(song.duration)}
+            {folderName?.trim() || '—'}
           </ThemedText>
-          <AudioQualityBadge
-            format={song.fileFormat}
-            bitDepth={song.bitDepth}
-            sampleRate={song.sampleRate}
-            bitrate={song.bitrate}
-            hasLyrics={song.hasLyrics}
-          />
-          {song.isAudiobook ? (
-            <View
-              style={[
-                styles.audiobookBadge,
-                { borderColor: theme.accent, backgroundColor: theme.backgroundElement },
-              ]}>
-              <ThemedText type="small" style={[styles.badgeText, { color: theme.accent }]}>
-                {tr('Audiolibro')}
-              </ThemedText>
-            </View>
-          ) : null}
         </View>
       </View>
 
-      {!selectionActive && showFavorite && onToggleFavorite ? (
-        <Pressable
-          hitSlop={10}
-          onPress={handleToggleFavorite}
-          style={styles.action}
-          accessibilityRole="button"
-          accessibilityState={{ selected: isFavorite }}
-          accessibilityLabel={
-            isFavorite
-              ? tr('Quitar de favoritos')
-              : tr('Agregar a favoritos')
-          }
-        >
-          <Ionicons
-            name={isFavorite ? 'heart' : 'heart-outline'}
-            size={20}
-            color={
-              isFavorite
-                ? theme.accent
-                : theme.textSecondary
-            }
-          />
-        </Pressable>
-      ) : null}
+      <View style={styles.rightSection}>
+        {formatLabel ? (
+          <View
+            accessibilityLabel={formatLabel}
+            style={[
+              styles.formatBadge,
+              {
+                backgroundColor: formatLabel === 'FLAC' ? theme.successBg : theme.backgroundElement,
+                borderColor: formatLabel === 'FLAC' ? theme.success : theme.border,
+              },
+            ]}
+          >
+            <ThemedText
+              type="small"
+              numberOfLines={1}
+              style={[
+                styles.formatText,
+                { color: formatLabel === 'FLAC' ? theme.success : theme.textSecondary },
+              ]}
+            >
+              {formatLabel}
+            </ThemedText>
+          </View>
+        ) : null}
 
-      {!selectionActive && onMore ? (
-        <Pressable
-          hitSlop={10}
-          onPress={handleMore}
-          style={styles.action}
-          accessibilityRole="button"
-          accessibilityLabel={tr('Más opciones')}
-        >
-          <Ionicons
-            name="ellipsis-horizontal"
-            size={20}
-            color={theme.textSecondary}
-          />
-        </Pressable>
-      ) : null}
+        {!selectionActive && showFavorite && onToggleFavorite ? (
+          <Pressable
+            hitSlop={8}
+            onPress={handleToggleFavorite}
+            style={styles.action}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isFavorite }}
+            accessibilityLabel={
+              isFavorite
+                ? tr('Quitar de favoritos')
+                : tr('Agregar a favoritos')
+            }
+          >
+            <Ionicons
+              name={isFavorite ? 'heart' : 'heart-outline'}
+              size={20}
+              color={isFavorite ? theme.accent : theme.textSecondary}
+            />
+          </Pressable>
+        ) : null}
+
+        {!selectionActive && onMore ? (
+          <Pressable
+            hitSlop={8}
+            onPress={handleMore}
+            style={styles.action}
+            accessibilityRole="button"
+            accessibilityLabel={tr('Más opciones')}
+          >
+            <Ionicons
+              name="ellipsis-horizontal"
+              size={20}
+              color={theme.textSecondary}
+            />
+          </Pressable>
+        ) : null}
+      </View>
     </Pressable>
   );
 });
@@ -244,7 +252,7 @@ const styles = StyleSheet.create({
     minHeight: SONG_ROW_HEIGHT,
     paddingVertical: Spacing.sm,
     paddingHorizontal: Spacing.sm,
-    gap: Spacing.md,
+    gap: Spacing.sm,
     borderRadius: Radius.medium,
   },
   pressed: {
@@ -258,34 +266,51 @@ const styles = StyleSheet.create({
   },
   info: {
     flex: 1,
-    gap: 2,
     minWidth: 0,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 20,
-    marginTop: 2,
+    gap: 2,
   },
   title: {
     flexShrink: 1,
   },
-  duration: {
-    minWidth: 36,
-    textAlign: 'left',
-    fontVariant: ['tabular-nums'],
+  artist: {
+    flexShrink: 1,
   },
-  audiobookBadge: {
-    height: 18,
-    justifyContent: 'center',
-    paddingHorizontal: Spacing.xs,
-    borderRadius: Radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
+  folderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+    minWidth: 0,
   },
-  badgeText: {
-    fontSize: 10,
+  folderText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 11,
     lineHeight: 14,
+  },
+  rightSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 2,
+    marginLeft: Spacing.xs,
+    flexShrink: 0,
+  },
+  formatBadge: {
+    minHeight: 22,
+    maxWidth: 72,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    marginRight: 2,
+  },
+  formatText: {
+    fontSize: 10,
+    lineHeight: 13,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
   action: {
     minWidth: MinTouchTarget,

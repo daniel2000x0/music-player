@@ -22,7 +22,7 @@ import { useLibraryStore } from '@/stores/library.store';
 import { usePlayerStore } from '@/stores/player.store';
 import type { LiteralKey } from '@/i18n';
 import type { Song } from '@/types/song';
-import { formatDuration } from '@/utils/format';
+import { formatLongDuration } from '@/utils/format';
 
 type BookAction = 'editTitle' | 'editAuthor' | 'editNarrator' | 'editSeries' | 'remove';
 type SongAction = 'playlist' | 'edit' | 'delete';
@@ -60,7 +60,7 @@ const FIELD_PROMPT: Record<
  */
 export default function AudiobookDetailScreen() {
   const theme = useTheme();
-  const { tr } = useTranslation();
+  const { tr, language } = useTranslation();
   const params = useLocalSearchParams<{ id?: string }>();
   const audiobookId = Number(params.id);
 
@@ -262,7 +262,7 @@ export default function AudiobookDetailScreen() {
     <>
       <ScreenShell
         title={book.title}
-        subtitle={`${book.author} · ${formatDuration(book.totalDuration)}`}
+        subtitle={`${book.author} · ${formatLongDuration(book.totalDuration, language)}`}
         scroll={false}
         leading={back}
         action={
@@ -293,7 +293,7 @@ export default function AudiobookDetailScreen() {
                   </ThemedText>
                 ) : null}
                 <ThemedText type="small" themeColor="textSecondary">
-                  {formatDuration(book.totalDuration)} ·{' '}
+                  {formatLongDuration(book.totalDuration, language)} ·{' '}
                   {tr('capítulos')} {chapters.length}
                 </ThemedText>
                 <Pressable

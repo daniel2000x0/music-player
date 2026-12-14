@@ -37,6 +37,32 @@ export function formatDuration(totalSeconds: number): string {
   return formatClock(totalSeconds);
 }
 
+/**
+ * Duración legible para fichas de catálogo: "12 h 30 min", "3 h" o "45 min".
+ *
+ * LÓGICA: `formatDuration` es un reloj (12:30:00) y sirve para posiciones,
+ * pero en un audiolibro la duración total se lee mejor en horas y minutos.
+ */
+export function formatLongDuration(
+  totalSeconds: number,
+  language: AppLanguage = getCurrentLanguage()
+): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) {
+    return '--';
+  }
+  const totalMinutes = Math.max(1, Math.round(totalSeconds / 60));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+
+  if (hours > 0 && minutes > 0) {
+    return t(language, 'durationHoursMinutes', { hours, minutes });
+  }
+  if (hours > 0) {
+    return t(language, 'durationHours', { hours });
+  }
+  return t(language, 'durationMinutes', { minutes: totalMinutes });
+}
+
 /** Convierte contadores de canciones al idioma activo. */
 export function formatSongCount(count: number, language?: AppLanguage): string {
   return t(language ?? getCurrentLanguage(), 'songsCount', { count });

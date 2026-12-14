@@ -1,5 +1,6 @@
 import { getDatabase } from '@/data/db/database';
 import { isAppLanguage, DEFAULT_LANGUAGE, type AppLanguage } from '@/i18n';
+import type { AudiobookSource } from '@/types/audiobook';
 import {
   clampAudiobookThreshold,
   DEFAULT_SETTINGS,
@@ -64,6 +65,42 @@ function parseSortModes(value: unknown): SortModes {
 }
 
 /**
+ * Fuentes de audiolibros tolerantes: JSON de versiones anteriores no las trae,
+ * entradas malformadas se descartan y las URI repetidas se deduplican. Nunca
+ * lanza para no impedir la hidratación del resto de ajustes.
+ */
+function parseAudiobookSources(value: unknown): AudiobookSource[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const sources: AudiobookSource[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const raw = item as Partial<Record<keyof AudiobookSource, unknown>>;
+    if (typeof raw.uri !== 'string' || raw.uri.length === 0 || seen.has(raw.uri)) {
+      continue;
+    }
+    seen.add(raw.uri);
+    sources.push({
+      uri: raw.uri,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : raw.uri,
+      addedAt:
+        typeof raw.addedAt === 'number' && Number.isFinite(raw.addedAt)
+          ? raw.addedAt
+          : Date.now(),
+      lastScanAt:
+        typeof raw.lastScanAt === 'number' && Number.isFinite(raw.lastScanAt)
+          ? raw.lastScanAt
+          : null,
+    });
+  }
+  return sources;
+}
+
+/**
  * Migración tolerante: el JSON guardado por versiones anteriores solo tenía
  * `theme` y `volume`. Los campos nuevos se rellenan con sus valores por
  * defecto sin borrar lo que ya había, así que no hace falta ALTER TABLE.
@@ -113,6 +150,7 @@ function parseSettings(value: string | null): AppSettings {
         Number.isFinite(parsed.audiobookThresholdMinutes)
           ? clampAudiobookThreshold(parsed.audiobookThresholdMinutes)
           : DEFAULT_SETTINGS.audiobookThresholdMinutes,
+      audiobookSources: parseAudiobookSources(parsed.audiobookSources),
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -186,6 +224,38 @@ export const settingsRepository = {
     await saveSettings({
       ...(await getSettings()),
       audiobookThresholdMinutes: clampAudiobookThreshold(minutes),
+    });
+  },
+
+  /** Añade una carpeta de fuentes de audiolibros (idempotente por URI). */
+  async addAudiobookSource(source: AudiobookSource): Promise<void> {
+    const current = await getSettings();
+    if (current.audiobookSources.some((item) => item.uri === source.uri)) {
+      return;
+    }
+    await saveSettings({
+      ...current,
+      audiobookSources: [...current.audiobookSources, source],
+    });
+  },
+
+  /** Quita una carpeta de fuentes; no toca los libros ya importados. */
+  async removeAudiobookSource(uri: string): Promise<void> {
+    const current = await getSettings();
+    await saveSettings({
+      ...current,
+      audiobookSources: current.audiobookSources.filter((item) => item.uri !== uri),
+    });
+  },
+
+  /** Sella la última vez que una fuente se escaneó correctamente. */
+  async markAudiobookSourceScanned(uri: string, scannedAt: number): Promise<void> {
+    const current = await getSettings();
+    await saveSettings({
+      ...current,
+      audiobookSources: current.audiobookSources.map((item) =>
+        item.uri === uri ? { ...item, lastScanAt: scannedAt } : item
+      ),
     });
   },
 };

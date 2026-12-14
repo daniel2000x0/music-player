@@ -22,8 +22,42 @@ jest.mock('react-native', () => ({
     get OS() {
       return mockPlatformOS;
     },
+    get Version() {
+      return mockPlatformVersion;
+    },
   },
   Linking: { openSettings: jest.fn(async () => undefined) },
+  PermissionsAndroid: {
+    PERMISSIONS: { POST_NOTIFICATIONS: 'android.permission.POST_NOTIFICATIONS' },
+    check: jest.fn(async () => mockNotificationGranted),
+  },
+}));
+
+jest.mock('@/data/repositories/notification-prompt.repository', () => ({
+  notificationPromptRepository: {
+    get: jest.fn(async () => mockPromptState),
+    set: jest.fn(async (state: 'pending' | 'asked') => {
+      mockPromptState = state;
+    }),
+  },
+}));
+
+jest.mock('@/data/repositories/notification-permission.repository', () => ({
+  NOTIFICATION_PERMISSION_DEFAULT: { asked: false, canAskAgain: true },
+  notificationPermissionRepository: {
+    get: jest.fn(async () => ({
+      asked: mockPermissionAsked,
+      canAskAgain: mockPermissionCanAskAgain,
+    })),
+    set: jest.fn(async (next: { asked: boolean; canAskAgain: boolean }) => {
+      mockPermissionAsked = next.asked;
+      mockPermissionCanAskAgain = next.canAskAgain;
+    }),
+  },
+}));
+
+jest.mock('@/services/audio/lock-screen', () => ({
+  restoreLockScreenControls: jest.fn(),
 }));
 
 jest.mock('@/services/error-log.service', () => ({
@@ -43,6 +77,10 @@ type AudioMock = typeof import('@/testing/mocks/expo-audio');
 type Mode = typeof import('@/services/audio/audio-mode');
 type Capabilities = typeof import('@/services/capabilities');
 type ErrorLog = typeof import('@/services/error-log.service');
+type PromptRepo = {
+  notificationPromptRepository: { get: jest.Mock; set: jest.Mock };
+};
+type LockScreenMock = { restoreLockScreenControls: jest.Mock };
 type NoticeMock = {
   __state: { push: jest.Mock; dismiss: jest.Mock };
   useNoticeStore: { getState: jest.Mock };
@@ -50,12 +88,20 @@ type NoticeMock = {
 
 /** Variable con prefijo `mock` para que el factory de `jest.mock` la acepte. */
 let mockPlatformOS: 'android' | 'ios' = 'android';
+let mockPlatformVersion = 33;
+let mockNotificationGranted = false;
+let mockPromptState: 'pending' | 'asked' = 'pending';
+/** Historial persistido del diálogo del sistema (no es la fuente del permiso). */
+let mockPermissionAsked = false;
+let mockPermissionCanAskAgain = true;
 const originalDev = (globalThis as { __DEV__?: boolean }).__DEV__;
 let audio: AudioMock;
 let mode: Mode;
 let capabilities: Capabilities;
 let errorLog: ErrorLog;
 let notices: NoticeMock;
+let promptRepo: PromptRepo;
+let lockScreen: LockScreenMock;
 
 /** Vacía la cadena de microtareas tras resolver un permiso asíncrono. */
 async function flush(): Promise<void> {
@@ -67,9 +113,26 @@ async function flush(): Promise<void> {
 function load(os: 'android' | 'ios'): void {
   jest.resetModules();
   mockPlatformOS = os;
+  mockPlatformVersion = 33;
+  mockNotificationGranted = false;
+  mockPromptState = 'pending';
+  mockPermissionAsked = false;
+  mockPermissionCanAskAgain = true;
   audio = jest.requireMock<AudioMock>('expo-audio');
   audio.__reset();
   errorLog = jest.requireMock<ErrorLog>('@/services/error-log.service');
+  promptRepo = jest.requireMock<PromptRepo>(
+    '@/data/repositories/notification-prompt.repository'
+  );
+  promptRepo.notificationPromptRepository.get.mockClear();
+  promptRepo.notificationPromptRepository.set.mockClear();
+  const permissionRepo = jest.requireMock<{
+    notificationPermissionRepository: { get: jest.Mock; set: jest.Mock };
+  }>('@/data/repositories/notification-permission.repository');
+  permissionRepo.notificationPermissionRepository.get.mockClear();
+  permissionRepo.notificationPermissionRepository.set.mockClear();
+  lockScreen = jest.requireMock<LockScreenMock>('@/services/audio/lock-screen');
+  lockScreen.restoreLockScreenControls.mockClear();
   notices = jest.requireMock<NoticeMock>('@/stores/notice.store');
   notices.__state.push.mockClear();
   notices.__state.dismiss.mockClear();
@@ -214,17 +277,44 @@ describe('permiso de notificaciones y aviso contextual', () => {
 
     await expect(mode.requestNotificationPermission()).resolves.toBeUndefined();
     expect(errorLog.logError).toHaveBeenCalledWith(
-      'audio/mode',
+      'permissions/notifications',
       'requestNotificationPermissionsAsync',
       expect.any(Error)
     );
   });
 
-  it('ofrece el aviso informativo una sola vez por sesión', () => {
+  it('lee el estado real del permiso sin abrir el diálogo', async () => {
+    mockNotificationGranted = true;
+
+    await mode.hydrateNotificationPermission();
+
+    expect(capabilities.getCapabilities()['playback.notifications']).toBe(true);
+    expect(audio.requestNotificationPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('un fallo al consultar el permiso no degrada el estado conocido', async () => {
+    capabilities.setPermissionSnapshot({ notifications: true });
+    const native = jest.requireMock<{
+      PermissionsAndroid: { check: jest.Mock };
+    }>('react-native');
+    native.PermissionsAndroid.check.mockRejectedValueOnce(new Error('sin permiso'));
+
+    await mode.hydrateNotificationPermission();
+
+    expect(capabilities.getCapabilities()['playback.notifications']).toBe(true);
+    expect(errorLog.logError).toHaveBeenCalledWith(
+      'permissions/notifications',
+      'PermissionsAndroid.check',
+      expect.any(Error)
+    );
+  });
+
+  it('ofrece el aviso informativo una sola vez por sesión', async () => {
     capabilities.setPermissionSnapshot({ notifications: false });
 
     mode.promptNotificationPermission();
     mode.promptNotificationPermission();
+    await flush();
 
     expect(notices.__state.push).toHaveBeenCalledTimes(1);
     expect(notices.__state.push).toHaveBeenCalledWith(
@@ -236,11 +326,38 @@ describe('permiso de notificaciones y aviso contextual', () => {
     );
   });
 
+  it('persiste que el aviso ya se ofreció', async () => {
+    mode.promptNotificationPermission();
+    await flush();
+
+    expect(promptRepo.notificationPromptRepository.set).toHaveBeenCalledWith('asked');
+  });
+
+  it('no repite el aviso si ya se ofreció en una instalación anterior', async () => {
+    mockPromptState = 'asked';
+
+    mode.promptNotificationPermission();
+    await flush();
+
+    expect(notices.__state.push).not.toHaveBeenCalled();
+  });
+
+  it('no ofrece nada si el sistema ya concedió el permiso', async () => {
+    mockNotificationGranted = true;
+
+    mode.promptNotificationPermission();
+    await flush();
+
+    expect(notices.__state.push).not.toHaveBeenCalled();
+    expect(capabilities.getCapabilities()['playback.notifications']).toBe(true);
+  });
+
   it('si se concede, retira el aviso y actualiza capabilities', async () => {
     audio.__setNotificationPermission(true);
     capabilities.setPermissionSnapshot({ notifications: false });
 
     mode.promptNotificationPermission();
+    await flush();
     notices.__state.push.mock.calls[0][0].action.onPress();
     await flush();
 
@@ -253,6 +370,7 @@ describe('permiso de notificaciones y aviso contextual', () => {
     capabilities.setPermissionSnapshot({ notifications: false });
 
     mode.promptNotificationPermission();
+    await flush();
     notices.__state.push.mock.calls[0][0].action.onPress();
     await flush();
 
@@ -264,14 +382,68 @@ describe('permiso de notificaciones y aviso contextual', () => {
     });
   });
 
-  it('no ofrece el aviso en iOS ni si el permiso ya estaba concedido', () => {
+  it('no vuelve a pedir el permiso si el sistema ya lo concedió', async () => {
+    mockNotificationGranted = true;
+
+    await mode.requestNotificationPermission();
+
+    expect(audio.requestNotificationPermissionsAsync).not.toHaveBeenCalled();
+    expect(capabilities.getCapabilities()['playback.notifications']).toBe(true);
+  });
+
+  it('al conceder el permiso recupera los controles de pantalla de bloqueo', async () => {
+    audio.__setNotificationPermission(true);
+
+    await mode.requestNotificationPermission();
+
+    expect(lockScreen.restoreLockScreenControls).toHaveBeenCalledTimes(1);
+  });
+
+  it('si el diálogo ya no puede mostrarse, ofrece ajustes sin volver a pedir', async () => {
+    mockPermissionAsked = true;
+    mockPermissionCanAskAgain = false;
+
+    mode.promptNotificationPermission();
+    await flush();
+
+    expect(audio.requestNotificationPermissionsAsync).not.toHaveBeenCalled();
+    expect(notices.__state.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'playback.notifications',
+        severity: 'warning',
+        action: expect.objectContaining({ label: 'Abrir ajustes' }),
+      })
+    );
+  });
+
+  it('detecta la revocación manual al volver al primer plano', async () => {
+    mockNotificationGranted = true;
+    await mode.hydrateNotificationPermission();
+    expect(capabilities.getCapabilities()['playback.notifications']).toBe(true);
+
+    mockNotificationGranted = false;
+    await mode.hydrateNotificationPermission();
+
+    expect(capabilities.getCapabilities()['playback.notifications']).toBe(false);
+    expect(notices.__state.push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'playback.notifications',
+        severity: 'warning',
+        action: expect.objectContaining({ label: 'Abrir ajustes' }),
+      })
+    );
+  });
+
+  it('no ofrece el aviso en iOS ni si el permiso ya estaba concedido', async () => {
     load('ios');
     mode.promptNotificationPermission();
+    await flush();
     expect(notices.__state.push).not.toHaveBeenCalled();
 
     load('android');
     capabilities.setPermissionSnapshot({ notifications: true });
     mode.promptNotificationPermission();
+    await flush();
     expect(notices.__state.push).not.toHaveBeenCalled();
   });
 });

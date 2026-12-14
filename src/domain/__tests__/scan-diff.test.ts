@@ -44,16 +44,58 @@ describe('diffScan', () => {
     expect(diff.missing).toEqual(['ausente']);
   });
 
-  it('cae a escaneo completo cuando falta modificationTime', () => {
+  it('solo relee la pista sin fecha cuando el proveedor la omite para algunas', () => {
     const device = [track('a', 100), track('b', null)];
     const storedTracks = [stored('a', 100), stored('b', 200)];
 
     const diff = diffScan(device, storedTracks);
 
+    // `mode` sigue siendo informativo, pero no degrada la biblioteca entera:
+    // solo la pista cuya fecha no se puede comparar se vuelve a leer.
     expect(diff.mode).toBe('full');
     expect(diff.added).toEqual([]);
+    expect(diff.updated).toEqual(['b']);
+    expect(diff.unchanged).toEqual(['a']);
+  });
+
+  it('relee todas las pistas si el proveedor no expone ninguna fecha', () => {
+    const device = [track('a', null), track('b', 0)];
+    const storedTracks = [stored('a', 100), stored('b', 200)];
+
+    const diff = diffScan(device, storedTracks);
+
+    expect(diff.mode).toBe('full');
     expect(diff.updated).toEqual(['a', 'b']);
     expect(diff.unchanged).toEqual([]);
+  });
+
+  it('no marca como renombrada una pista solo por la diferencia de mayúsculas', () => {
+    // La mediateca entrega `displayName` con su grafía; la fila guardada deduce
+    // el nombre de la URI y lo normaliza a minúsculas.
+    const device: DeviceTrack[] = [
+      { mediaId: 'a', modificationTime: 100, filename: 'Song Name.mp3' },
+    ];
+    const storedTracks: StoredTrack[] = [
+      { mediaId: 'a', modificationTime: 100, isAvailable: true, filename: 'song name.mp3' },
+    ];
+
+    const diff = diffScan(device, storedTracks);
+
+    expect(diff.updated).toEqual([]);
+    expect(diff.unchanged).toEqual(['a']);
+  });
+
+  it('detecta un renombrado real con la misma fecha', () => {
+    const device: DeviceTrack[] = [
+      { mediaId: 'a', modificationTime: 100, filename: 'otro-nombre.mp3' },
+    ];
+    const storedTracks: StoredTrack[] = [
+      { mediaId: 'a', modificationTime: 100, isAvailable: true, filename: 'viejo.mp3' },
+    ];
+
+    const diff = diffScan(device, storedTracks);
+
+    expect(diff.updated).toEqual(['a']);
   });
 
   it('relee una vez las filas migradas sin fecha guardada', () => {

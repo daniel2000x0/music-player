@@ -50,10 +50,19 @@ const MODE_ORDER: readonly ViewMode[] = ['list', 'compact', 'smallIcons'];
 export function ViewModePicker({
   tab,
   style,
+  labels,
+  descriptions,
+  accessibilityHint,
 }: {
   tab: ViewModeTab;
   /** Permite que el contenedor decida si el botón crece o no. */
   style?: StyleProp<ViewStyle>;
+  /** Nombres propios de la pestaña; si falta uno se usa el genérico. */
+  labels?: Partial<Record<ViewMode, LiteralKey>>;
+  /** Descripciones propias de la pestaña; si falta una se usa la genérica. */
+  descriptions?: Partial<Record<ViewMode, LiteralKey>>;
+  /** Pista accesible que resume las opciones disponibles. */
+  accessibilityHint?: LiteralKey;
 }) {
   const theme = useTheme();
   const { tr } = useTranslation();
@@ -66,11 +75,15 @@ export function ViewModePicker({
   // activo sigue visible y el lector de pantalla anuncia su nombre.
   const showLabel = width >= 400 && fontScale < 1.25;
 
+  const labelFor = (value: ViewMode) => labels?.[value] ?? MODE_LABELS[value];
+  const descriptionFor = (value: ViewMode) =>
+    descriptions?.[value] ?? MODE_DESCRIPTIONS[value];
+
   // Se construyen en render porque las etiquetas dependen del idioma actual.
   const options: readonly Option<ViewMode>[] = MODE_ORDER.map((value) => ({
     value,
-    label: tr(MODE_LABELS[value]),
-    description: tr(MODE_DESCRIPTIONS[value]),
+    label: tr(labelFor(value)),
+    description: tr(descriptionFor(value)),
   }));
 
   return (
@@ -80,12 +93,14 @@ export function ViewModePicker({
         style={[styles.button, style, { backgroundColor: theme.backgroundElement }]}
         accessibilityRole="button"
         accessibilityLabel={tr('Estilo de visualización')}
-        accessibilityValue={{ text: tr(MODE_LABELS[mode]) }}
-        accessibilityHint={tr('Abre las opciones Lista, Compacto e Iconos pequeños')}>
+        accessibilityValue={{ text: tr(labelFor(mode)) }}
+        accessibilityHint={tr(
+          accessibilityHint ?? 'Abre las opciones Lista, Compacto e Iconos pequeños'
+        )}>
         <Ionicons name={MODE_ICONS[mode]} size={16} color={theme.text} />
         {showLabel ? (
           <ThemedText type="small" numberOfLines={1} style={styles.label}>
-            {tr(MODE_LABELS[mode])}
+            {tr(labelFor(mode))}
           </ThemedText>
         ) : null}
         <Ionicons name="chevron-down" size={14} color={theme.textSecondary} />

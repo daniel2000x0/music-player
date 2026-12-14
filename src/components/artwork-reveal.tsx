@@ -39,7 +39,7 @@ export function ArtworkReveal({ uri, ...props }: ArtworkRevealProps) {
           },
         ],
       }}>
-      <Artwork uri={uri} {...props} />
+      <Artwork uri={uri} {...props} variant={props.variant ?? 'player'} />
     </Animated.View>
   );
 }

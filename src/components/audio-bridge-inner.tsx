@@ -8,6 +8,7 @@ import {
   configureAudioSession,
   degradeSession,
   getSession,
+  hydrateNotificationPermission,
   promptNotificationPermission,
   subscribeLockScreenHealth,
   subscribePlaylistStatus,
@@ -51,6 +52,10 @@ export function AudioBridge() {
 
   useEffect(() => {
     void configureAudioSession();
+    // El estado del permiso se lee al arrancar: `capabilities` nace en `false`
+    // y, sin esta lectura, la UI lo daba por denegado en cada sesión aunque ya
+    // estuviera concedido, y volvía a ofrecerlo.
+    void hydrateNotificationPermission();
 
     // El motor conserva la cola entre montajes; las suscripciones solo
     // conectan los eventos nativos con el estado de la app.
@@ -166,6 +171,9 @@ export function AudioBridge() {
         void flushSessionPersistence();
         return;
       }
+      // Al volver de los ajustes del sistema el permiso pudo cambiar: se relee
+      // sin abrir diálogos y la UI se corrige sola.
+      void hydrateNotificationPermission();
       if (wasInBackground) {
         wasInBackground = false;
         void useLibraryStore.getState().sync();

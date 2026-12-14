@@ -353,6 +353,48 @@ describe('library.store: scanOnce', () => {
     ]);
     expect(library().getState().scanProgress).toBeNull();
   });
+
+  it('en modo silencioso no publica fases ni conteos sin trabajo real', async () => {
+    const seen: unknown[] = [];
+    jest.mocked(modules.scan.runLibraryScan).mockImplementationOnce(async (onProgress) => {
+      onProgress?.({ phase: 'enumerate', processed: 10, total: 10 });
+      seen.push(library().getState().scanProgress);
+      onProgress?.({ phase: 'diff', processed: 0, total: 0 });
+      seen.push(library().getState().scanProgress);
+      onProgress?.({ phase: 'hydrate', processed: 0, total: 0 });
+      seen.push(library().getState().scanProgress);
+      onProgress?.({ phase: 'done', processed: 0, total: 0 });
+      seen.push(library().getState().scanProgress);
+      return report();
+    });
+
+    await library().getState().scanOnce({ silent: true });
+
+    expect(seen).toEqual([null, null, null, null]);
+    expect(library().getState().scanProgress).toBeNull();
+  });
+
+  it('en modo silencioso sí publica el progreso cuando hay trabajo real', async () => {
+    const seen: unknown[] = [];
+    jest.mocked(modules.scan.runLibraryScan).mockImplementationOnce(async (onProgress) => {
+      onProgress?.({ phase: 'hydrate', processed: 0, total: 0 });
+      seen.push(library().getState().scanProgress);
+      onProgress?.({ phase: 'hydrate', processed: 2, total: 5 });
+      seen.push(library().getState().scanProgress);
+      onProgress?.({ phase: 'persist', processed: 2, total: 5 });
+      seen.push(library().getState().scanProgress);
+      return report({ added: 5 });
+    });
+
+    await library().getState().scanOnce({ silent: true });
+
+    expect(seen).toEqual([
+      null,
+      { phase: 'hydrate', processed: 2, total: 5 },
+      { phase: 'persist', processed: 2, total: 5 },
+    ]);
+    expect(library().getState().scanProgress).toBeNull();
+  });
 });
 
 describe('library.store: refresh', () => {

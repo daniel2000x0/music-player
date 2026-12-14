@@ -179,6 +179,7 @@ describe('player.store: hydrateSession restaura sin auto-play', () => {
       sortModes: { songs: 'title-asc', albums: 'title-asc', playlists: 'created-desc' },
       audiobookAutoDetect: true,
       audiobookThresholdMinutes: 20,
+      audiobookSources: [],
     });
 
     await modules.playerStore.usePlayerStore.getState().hydrateSession();

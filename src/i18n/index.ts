@@ -75,10 +75,23 @@ export const EN = {
   'Artista (A-Z)': 'Artist (A-Z)',
   'Artista (Z-A)': 'Artist (Z-A)',
   'Artista no encontrado': 'Artist not found',
+  'Abre las opciones Lista de audiolibros, Catálogo en cuadrícula y Vista de colección':
+    'Opens Audiobook list, Grid catalog and Collection view options',
   'Audiolibros': 'Audiobooks',
   'audiolibros': 'audiobooks',
   'Audiolibros sin álbum': 'Audiobooks without album',
   'Audiolibro': 'Audiobook',
+  'Biblioteca de audiolibros': 'Audiobook library',
+  'Catálogo en cuadrícula': 'Grid catalog',
+  'Cuadrícula densa de portadas.': 'Dense cover grid.',
+  'Lista de audiolibros': 'Audiobook list',
+  'Portadas grandes para explorar la colección.':
+    'Large covers to browse the collection.',
+  'Sin empezar': 'Not started',
+  'Terminado': 'Finished',
+  'Una fila por libro con portada, autor, narrador y progreso.':
+    'One row per book with cover, author, narrator and progress.',
+  'Vista de colección': 'Collection view',
   'Audiolibro no encontrado': 'Audiobook not found',
   'Autor del audiolibro': 'Audiobook author',
   'Continuar': 'Continue',
@@ -538,6 +551,30 @@ export const TEMPLATES = {
   bookTitles: {
     es: { one: '{count} título', other: '{count} títulos' },
     en: { one: '{count} title', other: '{count} titles' },
+  },
+  audiobookLibrarySummary: {
+    es: '{titles} · {listening} en curso',
+    en: '{titles} · {listening} in progress',
+  },
+  audiobookProgressPercent: {
+    es: '{percent}% escuchado',
+    en: '{percent}% listened',
+  },
+  audiobookProgressFor: {
+    es: 'Progreso de {title}: {percent}%',
+    en: '{title} progress: {percent}%',
+  },
+  durationHoursMinutes: {
+    es: '{hours} h {minutes} min',
+    en: '{hours} hr {minutes} min',
+  },
+  durationHours: {
+    es: '{hours} h',
+    en: '{hours} hr',
+  },
+  durationMinutes: {
+    es: '{minutes} min',
+    en: '{minutes} min',
   },
   chapters: {
     es: { one: '{count} capítulo', other: '{count} capítulos' },

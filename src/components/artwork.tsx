@@ -1,21 +1,43 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useState } from 'react';
+import {
+  PixelRatio,
+  StyleSheet,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 
 import { Elevation, Radius } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { getArtworkVariantUri } from '@/services/artwork.service';
 
 export type ArtworkProps = {
   /** URI de la portada; si es `null`, se muestra un placeholder. */
   uri?: string | null;
-  /** Lado del cuadrado en píxeles. */
+  /** Ancho en píxeles. Si no se indica `height`, la portada es cuadrada. */
   size?: number;
+  /**
+   * Alto en píxeles. Las portadas de audiolibros son verticales (tipo libro),
+   * así que permiten un rectángulo sin deformar la imagen (`contentFit="cover"`).
+   */
+  height?: number;
   /** Radio de esquina explícito (por defecto se deriva del tamaño). */
   radius?: number;
   /** Aplica sombra suave para jerarquía visual (útil en reproductor/hero). */
   elevated?: boolean;
+  /** Preferred optimized cache variant for managed artwork. */
+  variant?: 'thumbnail' | 'player';
   style?: StyleProp<ViewStyle>;
 };
+
+/**
+ * Lado máximo (en píxeles físicos) de la variante `thumbnail`. Debe coincidir
+ * con `ARTWORK_TARGETS.thumbnail.size`; se repite aquí para no arrastrar el
+ * módulo de manipulación de imágenes al bundle de las pantallas.
+ */
+const THUMBNAIL_MAX_PIXELS = 256;
 
 /**
  * Portada cuadrada de una canción/álbum/playlist.
@@ -34,10 +56,35 @@ export type ArtworkProps = {
  *   cada vez que se reutiliza una celda.
  * - `expo-image` se superpone solo cuando tiene bytes válidos que pintar.
  */
-export function Artwork({ uri, size = 56, radius, elevated = false, style }: ArtworkProps) {
+export function Artwork({
+  uri,
+  size = 56,
+  height,
+  radius,
+  elevated = false,
+  variant,
+  style,
+}: ArtworkProps) {
   const theme = useTheme();
   const cornerRadius = radius ?? (size >= 120 ? Radius.large : Radius.medium);
   const elevationStyle = elevated ? Elevation.floating : undefined;
+  const imageHeight = height ?? size;
+  // Elige la variante por píxeles FÍSICOS: una portada de 160 dp en un móvil 3x
+  // necesita 480 px y la miniatura de 256 se vería borrosa.
+  const requiredPixels = Math.max(size, imageHeight) * PixelRatio.get();
+  const resolvedVariant = variant ?? (requiredPixels > THUMBNAIL_MAX_PIXELS ? 'player' : 'thumbnail');
+  const displayUri = (getArtworkVariantUri(uri, resolvedVariant) as string | null | undefined) ?? uri;
+  // URIs que ya fallaron. No se resetea al reciclar la celda: una URI distinta
+  // simplemente no coincide, así que no necesita efecto ni render extra. Se
+  // acota la lista para que una fila muy reciclada no acumule estado.
+  const [failedUris, setFailedUris] = useState<readonly string[]>([]);
+
+  // Intenta primero la variante optimizada y luego la URI original. Cada URI
+  // fallida se recuerda para no reintentarla en bucle: si ambas fallan, se
+  // muestra el placeholder en lugar de un cuadro negro.
+  const candidates = [displayUri, uri];
+  const finalUri =
+    candidates.find((candidate) => candidate && !failedUris.includes(candidate)) ?? null;
 
   const placeholder = (
     <View
@@ -46,7 +93,7 @@ export function Artwork({ uri, size = 56, radius, elevated = false, style }: Art
         styles.fallback,
         {
           width: size,
-          height: size,
+          height: imageHeight,
           borderRadius: cornerRadius,
           backgroundColor: theme.backgroundSelected,
         },
@@ -55,7 +102,7 @@ export function Artwork({ uri, size = 56, radius, elevated = false, style }: Art
     </View>
   );
 
-  if (!uri) {
+  if (!finalUri) {
     return <View style={[elevationStyle, style]}>{placeholder}</View>;
   }
 
@@ -63,10 +110,18 @@ export function Artwork({ uri, size = 56, radius, elevated = false, style }: Art
     <View style={[elevationStyle, styles.container, style]}>
       {placeholder}
       <Image
-        source={{ uri }}
+        source={{ uri: finalUri }}
         // Al reusar la celda con otra portada, expo-image descarta la anterior.
-        recyclingKey={uri}
-        style={[styles.image, { width: size, height: size, borderRadius: cornerRadius }]}
+        recyclingKey={finalUri}
+        onError={() =>
+          setFailedUris((previous) =>
+            previous.includes(finalUri) ? previous : [...previous.slice(-15), finalUri]
+          )
+        }
+        style={[
+          styles.image,
+          { width: size, height: imageHeight, borderRadius: cornerRadius },
+        ]}
         contentFit="cover"
       />
     </View>

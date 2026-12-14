@@ -3,6 +3,7 @@ import {
   formatAudioQualityLabel,
   formatClock,
   formatDuration,
+  formatLongDuration,
   formatSongCount,
   normalizeAudioFormat,
 } from '@/utils/format';
@@ -46,6 +47,20 @@ describe('formatDuration', () => {
   it('coincide con formatClock cuando la duración es válida', () => {
     expect(formatDuration(125)).toBe('2:05');
     expect(formatDuration(3725)).toBe('1:02:05');
+  });
+});
+
+describe('formatLongDuration', () => {
+  it('usa horas y minutos en duraciones de audiolibro', () => {
+    expect(formatLongDuration(45 * 60, 'es')).toBe('45 min');
+    expect(formatLongDuration(3 * 3600, 'es')).toBe('3 h');
+    expect(formatLongDuration(3 * 3600 + 30 * 60, 'es')).toBe('3 h 30 min');
+    expect(formatLongDuration(3 * 3600 + 30 * 60, 'en')).toBe('3 hr 30 min');
+  });
+
+  it('trata duraciones desconocidas como --', () => {
+    expect(formatLongDuration(0, 'es')).toBe('--');
+    expect(formatLongDuration(Number.NaN, 'es')).toBe('--');
   });
 });
 

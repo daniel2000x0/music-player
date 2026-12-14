@@ -1,4 +1,5 @@
 import { DEFAULT_LANGUAGE, type AppLanguage } from '@/i18n';
+import type { AudiobookSource } from '@/types/audiobook';
 import type { AlbumSortKey, PlaylistSortKey, SongSortKey, SongView } from '@/types/filters';
 import { DEFAULT_VIEW_MODES, type ViewMode, type ViewModeTab } from '@/types/view-mode';
 
@@ -60,6 +61,11 @@ export type AppSettings = {
   audiobookAutoDetect: boolean;
   /** Umbral de duración (min) para marcar una pista suelta como audiolibro. */
   audiobookThresholdMinutes: number;
+  /**
+   * Carpetas de escaneo de audiolibros, independientes de la biblioteca
+   * musical. Se persisten por URI para sobrevivir reinicios.
+   */
+  audiobookSources: AudiobookSource[];
 };
 
 /** Límites del umbral configurable de audiolibros (minutos). */
@@ -83,4 +89,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sortModes: DEFAULT_SORT_MODES,
   audiobookAutoDetect: true,
   audiobookThresholdMinutes: 20,
+  audiobookSources: [],
 };
