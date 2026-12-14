@@ -333,11 +333,7 @@ describe('audiobookRepository.reclassify', () => {
 });
 
 describe('audiobookRepository.saveProgress', () => {
-  it('resuelve el libro desde la pista y acota valores negativos', async () => {
-    mockFake.setFirst((sql) =>
-      sql.includes('SELECT audiobook_id FROM songs') ? { audiobook_id: 9 } : null
-    );
-
+  it('resuelve libro y pista en una sola sentencia y acota valores negativos', async () => {
     await audiobookRepository.saveProgress({
       audiobookId: 1,
       songId: 3,
@@ -348,14 +344,18 @@ describe('audiobookRepository.saveProgress', () => {
     });
 
     const run = mockFake.last();
+    // El join evita la carrera entre leer el libro y escribir el progreso:
+    // si la pista o el libro desaparecieron, no se inserta ninguna fila.
+    expect(run?.sql).toContain('FROM songs AS s');
+    expect(run?.sql).toContain('JOIN audiobooks AS a ON a.id = s.audiobook_id');
     expect(run?.sql).toContain('ON CONFLICT(audiobook_id) DO UPDATE SET');
-    // Se usa el libro vigente de la pista (9), no el id que traía el llamador.
-    expect(run?.params).toEqual([9, 3, 0, 0, 0, 123]);
+    // Parámetros: posición, duración, completado, fecha y pista. El id de libro
+    // del llamador se ignora; sale del join con `songs`.
+    expect(run?.params).toEqual([0, 0, 0, 123, 3]);
   });
 
   it('no escribe si la pista dejó de pertenecer a un libro', async () => {
-    mockFake.setFirst(() => ({ audiobook_id: null }));
-
+    // La sentencia es única: no hay un SELECT previo que pueda quedar obsoleto.
     await audiobookRepository.saveProgress({
       audiobookId: 9,
       songId: 3,
@@ -364,6 +364,8 @@ describe('audiobookRepository.saveProgress', () => {
       completed: false,
     });
 
-    expect(mockFake.runs).toHaveLength(0);
+    expect(mockFake.db.getFirstAsync).not.toHaveBeenCalled();
+    expect(mockFake.runs).toHaveLength(1);
+    expect(mockFake.last()?.sql).toContain('JOIN audiobooks AS a');
   });
 });

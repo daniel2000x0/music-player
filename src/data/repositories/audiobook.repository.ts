@@ -1076,42 +1076,36 @@ export const audiobookRepository = {
   /**
    * Guarda la posición de un libro para «Continuar escuchando».
    *
-   * LÓGICA: el libro se resuelve desde `songs.audiobook_id`, no desde el id que
-   * trae el llamador. Una reclasificación o un escaneo puede mover el capítulo
-   * a otro libro (o devolverlo a Canciones) mientras suena; escribir con el id
-   * viejo violaba la clave foránea de `audiobook_progress`
-   * (`FOREIGN KEY constraint failed`, código 19).
+   * LÓGICA: el capítulo y su libro se resuelven dentro de la MISMA sentencia
+   * (join `songs` → `audiobooks`). Un escaneo puede mover o borrar la pista o
+   * el libro justo después de leerlos; resolverlos con un `SELECT` previo y
+   * escribir después violaba las claves foráneas de `audiobook_progress`
+   * (`FOREIGN KEY constraint failed`, código 19). Si cualquiera de los dos ya
+   * no existe, el join no produce filas y no se escribe nada, sin lanzar error.
    */
   async saveProgress(
     progress: Omit<AudiobookProgress, 'updatedAt'> & { updatedAt?: number }
   ): Promise<void> {
     const db = await getDatabase();
-    const current = await db.getFirstAsync<{ audiobook_id: number | null }>(
-      'SELECT audiobook_id FROM songs WHERE id = ?',
-      progress.songId
-    );
-    const audiobookId = current?.audiobook_id ?? null;
-    if (audiobookId === null) {
-      // La pista ya no es capítulo de ningún libro: no hay dónde guardar.
-      return;
-    }
     const updatedAt = progress.updatedAt ?? Date.now();
     await db.runAsync(
       `INSERT INTO audiobook_progress
          (audiobook_id, song_id, position_seconds, duration_seconds, completed, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+       SELECT s.audiobook_id, s.id, ?, ?, ?, ?
+       FROM songs AS s
+       JOIN audiobooks AS a ON a.id = s.audiobook_id
+       WHERE s.id = ?
        ON CONFLICT(audiobook_id) DO UPDATE SET
          song_id = excluded.song_id,
          position_seconds = excluded.position_seconds,
          duration_seconds = excluded.duration_seconds,
          completed = excluded.completed,
          updated_at = excluded.updated_at`,
-      audiobookId,
-      progress.songId,
       Math.max(0, progress.positionSeconds),
       Math.max(0, progress.durationSeconds),
       progress.completed ? 1 : 0,
-      updatedAt
+      updatedAt,
+      progress.songId
     );
   },
 
