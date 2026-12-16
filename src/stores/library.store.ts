@@ -14,6 +14,7 @@ import {
   songsOfArtist,
 } from '@/domain/library/selection';
 import { buildAudiobooks } from '@/domain/library/audiobook-library';
+import type { DeviceTrack } from '@/domain/library/scan-diff';
 import type { ScanProgress } from '@/domain/library/scan-progress';
 import { scanReportHasChanges, type ScanReport } from '@/domain/library/scan-report';
 import { tr } from '@/i18n';
@@ -22,9 +23,12 @@ import { migrateLegacyLibrary } from '@/services/legacy-migration.service';
 import { logError } from '@/services/error-log.service';
 import { runArtworkBackfill, type ArtworkBackfillReport } from '@/services/artwork-backfill.service';
 import { reconcileAudiobookArtwork } from '@/services/audiobook-artwork.service';
-import { runLibraryScan } from '@/services/library-scan.service';
+import { ingestNewDeviceTracks, runLibraryScan } from '@/services/library-scan.service';
+import type { MediaChangeHints } from '@/services/media-library-observer.service';
 import {
   deleteDeviceAssets,
+  enumerateNewDeviceAudioSince,
+  getAudioCreationWatermark,
   hasAudioPermission,
   requestAudioAccess,
   type DeleteDeviceAssetsResult,
@@ -62,7 +66,12 @@ type LibraryState = {
 
   hydrate: () => Promise<void>;
   refresh: () => Promise<void>;
-  sync: () => Promise<void>;
+  /**
+   * Sincroniza el observador; sin pistas usa el escaneo completo de siempre.
+   * Acepta `null` porque `consumePending()` lo devuelve cuando no hay nada
+   * pendiente: normalizarlo aquí evita leer `insertedIds` de `null`.
+   */
+  sync: (hints?: MediaChangeHints | null) => Promise<void>;
   /**
    * Ejecuta (o comparte) el pipeline de escaneo; `null` si la mediateca falló.
    * En modo `silent` solo publica progreso cuando hay trabajo real, para que un
@@ -116,6 +125,24 @@ type LibraryState = {
 
 let hydratePromise: Promise<void> | null = null;
 
+/**
+ * Traduce la pista del observador a pistas candidatas a hidratar.
+ *
+ * iOS entrega ids directos; Android solo avisa, entonces se consulta lo creado
+ * desde la última enumeración completa. Sin marca de agua devuelve `null` para
+ * que el store use el pipeline completo.
+ */
+async function collectFastPathTracks(insertedIds: string[]): Promise<DeviceTrack[] | null> {
+  if (insertedIds.length > 0) {
+    return insertedIds.map((mediaId) => ({ mediaId, modificationTime: null }));
+  }
+  const since = getAudioCreationWatermark();
+  if (since === null) {
+    return null;
+  }
+  return enumerateNewDeviceAudioSince(since);
+}
+
 async function loadLocal(): Promise<
   Pick<
     LibraryState,
@@ -141,14 +168,18 @@ async function loadLocal(): Promise<
       audiobookRepository.getAll(),
       audiobookRepository.getProgressAll(),
     ]);
+  const availableSongIds = new Set(songs.map((song) => song.id));
   return {
     songs,
     artists,
     albums,
     audiobooks: buildAudiobooks(bookRecords, songs, bookProgress),
-    playlists,
-    favoriteIds,
-    recentIds: recent.map((entry) => entry.songId),
+    playlists: playlists.map((playlist) => ({
+      ...playlist,
+      songIds: playlist.songIds.filter((id) => availableSongIds.has(id)),
+    })),
+    favoriteIds: favoriteIds.filter((id) => availableSongIds.has(id)),
+    recentIds: recent.map((entry) => entry.songId).filter((id) => availableSongIds.has(id)),
     hiddenCount,
   };
 }
@@ -464,7 +495,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
    * en modo silencioso: solo aparece el banner cuando hay trabajo real (`UI-06`),
    * de modo que una sincronización sin cambios termina sin mensajes.
    */
-  sync: async () => {
+  sync: async (hints) => {
+    // La firma pública tolera `null` para callers que reenvían el resultado de
+    // `consumePending()` sin normalizar. Internamente solo trabajamos con
+    // `undefined` o con hints reales.
+    const activeHints = hints ?? undefined;
     if (get().isSyncing) {
       return;
     }
@@ -474,22 +509,67 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       setPermissionSnapshot({ mediaLibrary: granted });
       set({ hasPermission: granted });
       let changed = false;
-      if (granted) {
-        const report = await get().scanOnce({ silent: true });
-        changed = report ? scanReportHasChanges(report) : false;
-        if (changed || get().songs.length > 0) {
+
+      // Publica el reporte y relee SQLite una sola vez por reporte con cambios.
+      const applyReport = async (report: ScanReport | null): Promise<boolean> => {
+        if (!report) {
+          return false;
+        }
+        const reportChanged = scanReportHasChanges(report);
+        let migrated = false;
+        if (reportChanged || get().songs.length > 0) {
           // La importación heredada es idempotente y barata tras la primera
           // vez; solo con canciones resueltas para no marcarla como hecha
           // antes de que existan ids de mediateca que mapear.
-          changed = (await migrateLegacyLibrary()) || changed;
+          migrated = await migrateLegacyLibrary();
+        }
+        if (reportChanged || migrated) {
+          const local = await loadLocal();
+          set({ ...local, isLoading: false });
+          return true;
+        }
+        return false;
+      };
+
+      let fastReport: ScanReport | null = null;
+      if (granted && activeHints) {
+        try {
+          const tracks = await collectFastPathTracks(activeHints.insertedIds);
+          if (tracks) {
+            const { audiobookAutoDetect, audiobookThresholdMinutes } =
+              useSettingsStore.getState();
+            fastReport = await ingestNewDeviceTracks(tracks, undefined, {
+              audiobookAutoDetect,
+              audiobookThresholdMinutes,
+            });
+            if (fastReport) {
+              set({ lastScanReport: fastReport });
+              changed = await applyReport(fastReport);
+            }
+          }
+        } catch (error) {
+          // Un fallo de la vía rápida no puede dejar la biblioteca sin refrescar:
+          // se registra y cae al pipeline completo de siempre.
+          logError('library-store', 'syncFast', error);
         }
       }
+
+      /**
+       * Sin pistas utilizables, o con borrados/actualizaciones en el evento,
+       * hace falta el diff completo. Si la vía rápida ya mostró el archivo
+       * nuevo, esta pasada solo reconcilia lo demás en segundo plano.
+       */
+      if (granted && (!fastReport || activeHints?.needsReconcile)) {
+        const report = await get().scanOnce({ silent: true });
+        if (report) {
+          set({ lastScanReport: report });
+          changed = (await applyReport(report)) || changed;
+        }
+      }
+
       clearNotice('library.scan-failed');
       clearNotice('library.sync-failed');
-      if (changed) {
-        const local = await loadLocal();
-        set({ ...local, isLoading: false });
-      } else {
+      if (!changed) {
         // Nada cambió: el estado que cargó `hydrate` ya es válido. Se evita
         // repetir las seis consultas de `loadLocal` en cada arranque.
         set({ isLoading: false });

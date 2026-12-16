@@ -123,11 +123,14 @@ describe('Benchmarks del dominio', () => {
         })
       );
 
-      results.push(
-        bench('sortSongs (artist-asc, 2 claves)', dataset, () => {
-          sortSongs(songs, 'artist-asc');
-        })
-      );
+      const artistSort = bench('sortSongs (artist-asc, 2 claves)', dataset, () => {
+        sortSongs(songs, 'artist-asc');
+      });
+      results.push(artistSort);
+      if (size === 10_000) {
+        // Guardarraíl anti-regresión (generoso; la mediana local era ~66ms tras optimizar).
+        expect(artistSort.medianMs).toBeLessThan(180);
+      }
 
       results.push(
         bench('sortSongs (added-desc, numérico)', dataset, () => {

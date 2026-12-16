@@ -10,11 +10,14 @@ import {
   AUDIO_PAGE_SIZE,
   deleteDeviceAssets,
   enumerateDeviceAudio,
+  enumerateNewDeviceAudioSince,
   folderFromUri,
+  getAudioCreationWatermark,
   hasAudioPermission,
   listDeviceAudioIds,
   readDeviceTrack,
   requestAudioAccess,
+  resetAudioCreationWatermark,
 } from '@/services/media.service';
 
 /**
@@ -23,13 +26,18 @@ import {
  * `new Asset(id).getInfo()` resuelve el asset del mapa, igual que la API real
  * de `expo-media-library` SDK 58.
  */
-type MockMetadata = { id: string; modificationTime: number | null };
+type MockMetadata = {
+  id: string;
+  modificationTime: number | null;
+  creationTime?: number | null;
+};
 type MockAsset = {
   id: string;
   filename: string;
   uri: string;
   duration: number;
   modificationTime: number;
+  mediaType: string;
 };
 
 const mockMetadata: MockMetadata[] = [];
@@ -48,16 +56,23 @@ let mockFailAssetId: string | null = null;
 let mockDeleteCancelled = false;
 const mockDeleteCalls: string[][] = [];
 
-function mockPage(offset: number): MockMetadata[] {
+function mockPage(
+  offset: number,
+  filters: { field: string; value: unknown }[] = []
+): MockMetadata[] {
   mockPageReads += 1;
   if (mockFailQueries) {
     throw new Error('MediaStore no disponible');
   }
+  const since = filters.find((filter) => filter.field === 'gte:creationTime');
+  const source = since
+    ? mockMetadata.filter((item) => (item.creationTime ?? 0) >= Number(since.value))
+    : mockMetadata;
   if (mockRepeatFirstPage && mockPageReads > 1) {
     // Simula un proveedor que ignora `offset` y repite la primera página.
-    return mockMetadata.slice(0, AUDIO_PAGE_SIZE);
+    return source.slice(0, AUDIO_PAGE_SIZE);
   }
-  return mockMetadata.slice(offset, offset + AUDIO_PAGE_SIZE);
+  return source.slice(offset, offset + AUDIO_PAGE_SIZE);
 }
 
 jest.mock('expo-media-library', () => {
@@ -79,6 +94,11 @@ jest.mock('expo-media-library', () => {
       return this;
     }
 
+    gte(field: string, value: number) {
+      this.record.filters.push({ field: `gte:${field}`, value });
+      return this;
+    }
+
     orderBy(field: string) {
       this.record.orderBy = field;
       return this;
@@ -96,7 +116,7 @@ jest.mock('expo-media-library', () => {
     }
 
     exeForMetadata() {
-      return Promise.resolve(mockPage(this.offsetValue));
+      return Promise.resolve(mockPage(this.offsetValue, this.record.filters));
     }
   }
 
@@ -168,11 +188,16 @@ function permission(granted: boolean): PermissionResponse {
 
 function makeMetadata(count: number): void {
   for (let index = 0; index < count; index += 1) {
-    mockMetadata.push({ id: `media-${index}`, modificationTime: 1_000 + index });
+    mockMetadata.push({
+      id: `media-${index}`,
+      modificationTime: 1_000 + index,
+      creationTime: 2_000 + index,
+    });
   }
 }
 
 beforeEach(() => {
+  resetAudioCreationWatermark();
   mockMetadata.length = 0;
   mockAssets.clear();
   mockQueryCalls.length = 0;
@@ -255,6 +280,47 @@ describe('enumerateDeviceAudio (C-02: sin tope silencioso)', () => {
   });
 });
 
+describe('enumerateNewDeviceAudioSince (vía rápida de archivos nuevos)', () => {
+  it('consulta solo lo creado desde la marca de agua del último censo', async () => {
+    makeMetadata(4);
+    await enumerateDeviceAudio();
+    const since = getAudioCreationWatermark();
+    expect(since).toBe(2_003);
+
+    mockMetadata.push({
+      id: 'media-nueva',
+      modificationTime: 9_000,
+      creationTime: 2_010,
+    });
+    mockQueryCalls.length = 0;
+
+    const tracks = await enumerateNewDeviceAudioSince(since as number);
+
+    // La consulta es inclusiva (gte): puede incluir el límite; el llamador descarta ids ya conocidos.
+    expect(tracks?.map((track) => track.mediaId)).toEqual(['media-3', 'media-nueva']);
+    const last = mockQueryCalls[mockQueryCalls.length - 1];
+    expect(last.filters).toEqual([
+      { field: 'mediaType', value: 'audio' },
+      { field: 'gte:creationTime', value: 2_003 },
+    ]);
+    expect(getAudioCreationWatermark()).toBe(2_010);
+  });
+
+  it('devuelve null y no eleva la marca si la consulta falla', async () => {
+    await enumerateDeviceAudio();
+    const before = getAudioCreationWatermark();
+    mockFailQueries = true;
+
+    expect(await enumerateNewDeviceAudioSince(before as number)).toBeNull();
+    expect(getAudioCreationWatermark()).toBe(before);
+    expect(logError).toHaveBeenCalledWith(
+      'media-service',
+      'query.exeForMetadata.since',
+      expect.any(Error)
+    );
+  });
+});
+
 describe('listDeviceAudioIds (utilidad liviana)', () => {
   it('deriva los ids de la enumeración completa', async () => {
     makeMetadata(3);
@@ -279,6 +345,7 @@ describe('readDeviceTrack (hidratación de una pista)', () => {
       uri: 'content://com.android.externalstorage.documents/document/primary%3AMusic%2FBook%2Fcapitulo-01.mp3',
       duration: 600_000,
       modificationTime: 1_700_000_000_000,
+      mediaType: 'audio',
     });
 
     const song = await readDeviceTrack({
@@ -310,6 +377,39 @@ describe('readDeviceTrack (hidratación de una pista)', () => {
 
     expect(song).toBeNull();
     expect(logError).toHaveBeenCalledWith('media-service', 'asset.getInfo', expect.any(Error));
+  });
+
+  it('toma la fecha del asset cuando el evento de iOS solo trae el id', async () => {
+    mockAssets.set('ph://sin-fecha', {
+      id: 'ph://sin-fecha',
+      filename: 'nueva.mp3',
+      uri: 'ph://sin-fecha',
+      duration: 120_000,
+      modificationTime: 1_800_000_000_000,
+      mediaType: 'audio',
+    });
+
+    const song = await readDeviceTrack({
+      mediaId: 'ph://sin-fecha',
+      modificationTime: null,
+    });
+
+    expect(song?.modificationTime).toBe(1_800_000_000_000);
+  });
+
+  it('no convierte un asset insertado que ya no es audio en canción', async () => {
+    mockAssets.set('ph://foto', {
+      id: 'ph://foto',
+      filename: 'foto.jpg',
+      uri: 'ph://foto',
+      duration: 0,
+      modificationTime: 1_800_000_000_000,
+      mediaType: 'image',
+    });
+
+    await expect(
+      readDeviceTrack({ mediaId: 'ph://foto', modificationTime: null })
+    ).resolves.toBeNull();
   });
 });
 

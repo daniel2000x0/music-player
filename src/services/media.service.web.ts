@@ -29,6 +29,18 @@ export async function enumerateDeviceAudio(): Promise<DeviceTrack[] | null> {
   return [];
 }
 
+/** En web nunca hay marca de agua: el escaneo completo no aporta novedades. */
+export function getAudioCreationWatermark(): number | null {
+  return null;
+}
+
+/** En web no hay assets creados desde una fecha. */
+export async function enumerateNewDeviceAudioSince(
+  _sinceCreationTime: number
+): Promise<DeviceTrack[] | null> {
+  return [];
+}
+
 /** En web no hay assets que leer (nunca se llama con una lista no vacía). */
 export async function readDeviceTrack(_track: DeviceTrack): Promise<ScannedSong | null> {
   return null;

@@ -5,6 +5,7 @@ import {
   Query,
   getPermissionsAsync,
   requestPermissionsAsync,
+  type AssetMetadata,
 } from 'expo-media-library';
 
 import type { DeviceTrack } from '@/domain/library/scan-diff';
@@ -46,12 +47,57 @@ const MAX_PAGES = 1000;
 /** Archivos leídos en paralelo durante la hidratación. */
 export const TAG_CONCURRENCY = 4;
 
-function audioQuery(offset: number): Query {
-  return new Query()
+/**
+ * Última fecha de creación vista en la mediateca.
+ *
+ * Solo vive en memoria: Android no entrega ids incrementales en el evento del
+ * observador, pero `Query.gte(CREATION_TIME)` permite pedir únicamente lo que
+ * apareció después del último censo. Al reiniciar la app vuelve a `null` y el
+ * arranque hace el censo completo, que lo repuebla.
+ */
+let latestAudioCreationTime: number | null = null;
+
+function noteCreationTimes(items: Iterable<AssetMetadata>): void {
+  for (const item of items) {
+    const value = item.creationTime;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      latestAudioCreationTime =
+        latestAudioCreationTime === null ? value : Math.max(latestAudioCreationTime, value);
+    }
+  }
+}
+
+/** Marca de agua para la consulta de novedades; `null` hasta el primer censo. */
+export function getAudioCreationWatermark(): number | null {
+  return latestAudioCreationTime;
+}
+
+/** Reinicia la marca de agua en memoria (uso en pruebas). */
+export function resetAudioCreationWatermark(): void {
+  latestAudioCreationTime = null;
+}
+
+function audioQuery(offset: number, sinceCreationTime?: number): Query {
+  const query = new Query()
     .eq(AssetField.MEDIA_TYPE, MediaType.AUDIO)
     .orderBy(AssetField.CREATION_TIME)
     .limit(AUDIO_PAGE_SIZE)
     .offset(offset);
+  return sinceCreationTime === undefined
+    ? query
+    : query.gte(AssetField.CREATION_TIME, sinceCreationTime);
+}
+
+function toDeviceTrack(item: AssetMetadata): DeviceTrack {
+  return {
+    mediaId: item.id,
+    modificationTime: item.modificationTime,
+    // `exeForMetadata` expone ambos campos sin resolver la URI del asset; el
+    // diff los usa para detectar renombrados y el apareamiento de reubicación
+    // los necesita cuando la huella de contenido aún no existe.
+    filename: item.filename ?? null,
+    durationMs: item.duration ? Math.round(item.duration * 1000) : 0,
+  };
 }
 
 /**
@@ -129,17 +175,32 @@ export async function requestAudioAccess(): Promise<boolean> {
 export async function enumerateDeviceAudio(): Promise<DeviceTrack[] | null> {
   try {
     const metadata = await collectPages((offset) => audioQuery(offset).exeForMetadata());
-    return metadata.map((item) => ({
-      mediaId: item.id,
-      modificationTime: item.modificationTime,
-      // `exeForMetadata` expone ambos campos sin resolver la URI del asset; el
-      // diff los usa para detectar renombrados y el apareamiento de reubicación
-      // los necesita cuando la huella de contenido aún no existe.
-      filename: item.filename ?? null,
-      durationMs: item.duration ? Math.round(item.duration * 1000) : 0,
-    }));
+    noteCreationTimes(metadata);
+    return metadata.map(toDeviceTrack);
   } catch (error) {
     logError('media-service', 'query.exeForMetadata', error);
+    return null;
+  }
+}
+
+/**
+ * Pistas creadas desde una marca de agua, sin recorrer la mediateca completa.
+ *
+ * La consulta es inclusiva para no perder archivos con la misma fecha; el
+ * llamador descarta los ids que ya estaban en SQLite. Devuelve `null` si el
+ * proveedor falla, igual que el censo completo.
+ */
+export async function enumerateNewDeviceAudioSince(
+  sinceCreationTime: number
+): Promise<DeviceTrack[] | null> {
+  try {
+    const metadata = await collectPages((offset) =>
+      audioQuery(offset, sinceCreationTime).exeForMetadata()
+    );
+    noteCreationTimes(metadata);
+    return metadata.map(toDeviceTrack);
+  } catch (error) {
+    logError('media-service', 'query.exeForMetadata.since', error);
     return null;
   }
 }
@@ -243,6 +304,11 @@ export async function deleteDeviceAssets(
 export async function readDeviceTrack(track: DeviceTrack): Promise<ScannedSong | null> {
   try {
     const info = await new Asset(track.mediaId).getInfo();
+    // Los ids del evento de iOS pueden venir de cualquier tipo de asset. No
+    // podemos crear canciones con una foto aunque el evento diga "insertado".
+    if (info.mediaType !== MediaType.AUDIO) {
+      return null;
+    }
     const filename = info.filename ?? '';
     const folder = folderFromUri(info.uri);
     const durationSeconds = info.duration ? info.duration / 1000 : 0;
@@ -266,7 +332,9 @@ export async function readDeviceTrack(track: DeviceTrack): Promise<ScannedSong |
       hasLyrics: tags?.hasLyrics ?? false,
       lyrics: tags?.lyrics ?? null,
       artwork: null,
-      modificationTime: track.modificationTime,
+      // En la vía rápida por id de iOS no hay fecha en el evento; se toma del
+      // asset para que el próximo diff no relea la pista como "modificada".
+      modificationTime: track.modificationTime ?? info.modificationTime,
       // Solo se calcula para pistas que el diff marcó como nuevas o cambiadas;
       // nunca para las que ya están sin cambios.
       contentKey: await computeContentKey(info.uri, durationSeconds),

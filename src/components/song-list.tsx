@@ -241,10 +241,11 @@ export function SongList({
     [tileWidth, variant, selectionActive, selectedSet, onToggleSelect, onLongPressSong, playSong]
   );
 
-  // Letras presentes en la lista, en orden alfabético.
+  // Letras presentes en la lista, en orden alfabético. En rejilla no se
+  // montan los chips, así que tampoco se paga el mapa de 10k títulos.
   const availableLetters = useMemo(
-    () => collectInitials(songs.map((song) => song.title)),
-    [songs]
+    () => (isGrid ? [] : collectInitials(songs.map((song) => song.title))),
+    [isGrid, songs]
   );
 
   // Desplaza la lista hasta la primera canción de la letra elegida.
@@ -264,6 +265,25 @@ export function SongList({
       }
     },
     [songs]
+  );
+
+  // Objetos de estilo estables: un literal nuevo en cada render obliga a
+  // FlatList a recalcular su layout aunque los datos no hayan cambiado.
+  const columnWrapperStyle = useMemo(
+    () => (isGrid ? { columnGap: gap } : undefined),
+    [isGrid, gap]
+  );
+  const listContentStyle = useMemo(
+    () => [
+      styles.content,
+      {
+        paddingLeft,
+        paddingRight,
+        ...(isGrid ? { gap, rowGap: Spacing.xl } : null),
+      },
+      contentContainerStyle,
+    ],
+    [contentContainerStyle, gap, isGrid, paddingLeft, paddingRight]
   );
 
   // En rejilla no se muestra el índice alfabético: `scrollToIndex` asume
@@ -288,7 +308,7 @@ export function SongList({
           keyExtractor={keyExtractor}
           renderItem={isGrid ? renderTile : renderItem}
           numColumns={isGrid ? columns : undefined}
-          columnWrapperStyle={isGrid ? { columnGap: gap } : undefined}
+          columnWrapperStyle={columnWrapperStyle}
           getItemLayout={isGrid ? undefined : getItemLayout}
           extraData={extraData}
           initialNumToRender={isGrid ? 16 : 12}
@@ -310,15 +330,7 @@ export function SongList({
           ListHeaderComponent={ListHeaderComponent ?? undefined}
           ListFooterComponent={ListFooterComponent ?? undefined}
           ListEmptyComponent={ListEmptyComponent ?? undefined}
-          contentContainerStyle={[
-            styles.content,
-            {
-              paddingLeft,
-              paddingRight,
-              ...(isGrid ? { gap, rowGap: Spacing.xl } : null),
-            },
-            contentContainerStyle,
-          ]}
+          contentContainerStyle={listContentStyle}
         />
         <EdgeScrollIndicator {...scrollIndicator.indicatorProps} />
       </View>

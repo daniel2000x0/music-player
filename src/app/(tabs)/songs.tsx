@@ -47,6 +47,9 @@ const isSongView = (value: string | undefined): value is SongView =>
   value === 'played' ||
   value === 'unplayed';
 
+/** Set estable para las vistas que no filtran por favoritos. */
+const EMPTY_FAVORITES: ReadonlySet<number> = new Set<number>();
+
 /** Pantalla "Canciones": búsqueda, filtros, orden y reproducción. */
 export default function SongsScreen() {
   const theme = useTheme();
@@ -157,6 +160,11 @@ export default function SongsScreen() {
   // El Set solo se reconstruye cuando cambian los favoritos.
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
+  // Solo la vista "favoritos" necesita el Set real. En las demás, marcar una
+  // canción cambia `favoriteSet` pero no debe repetir filtrado ni ordenamiento:
+  // `SongList` ya repinta la fila desde su propio `extraData`.
+  const filterFavorites = view === 'favorites' ? favoriteSet : EMPTY_FAVORITES;
+
   // Filtros memorizados: filterSongs recibe una dependencia estable.
   const currentFilter = useMemo(
     () => ({ query: debouncedQuery, view }),
@@ -166,9 +174,9 @@ export default function SongsScreen() {
   // Filtrado + ordenamiento se recalculan solo cuando cambia una dependencia;
   // cambiar de pestaña y volver reutiliza el resultado memorizado.
   const visibleSongs = useMemo(() => {
-    const filtered = filterSongs(songs, currentFilter, favoriteSet);
+    const filtered = filterSongs(songs, currentFilter, filterFavorites);
     return sortSongs(filtered, sortKey);
-  }, [songs, currentFilter, favoriteSet, sortKey]);
+  }, [songs, currentFilter, filterFavorites, sortKey]);
 
   const handleMore = useCallback((song: Song) => {
     setMenuSong(song);

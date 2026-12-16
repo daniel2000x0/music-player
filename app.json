@@ -4,7 +4,7 @@
     "slug": "mi-music-player",
     "version": "1.1.0",
     "orientation": "portrait",
-    "icon": "./assets/images/defaultLogo.png",
+    "icon": "./assets/images/branding/app-icon-dark.png",
     "scheme": "mimusicplayer",
     "userInterfaceStyle": "automatic",
     "ios": {
@@ -13,10 +13,9 @@
     "android": {
       "package": "com.abelo.mimusicplayer",
       "adaptiveIcon": {
-        "backgroundColor": "#0B0B0F",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#16133A",
+        "foregroundImage": "./assets/images/branding/app-icon-dark-foreground.png",
+        "monochromeImage": "./assets/images/branding/app-icon-dark-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
@@ -34,7 +33,7 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/branding/app-icon-dark.png"
     },
     "plugins": [
       [
@@ -49,13 +48,13 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#ffffff",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76,
+          "backgroundColor": "#FFF7F0",
+          "image": "./assets/images/branding/app-icon-light.png",
+          "imageWidth": 160,
+          "resizeMode": "contain",
           "dark": {
-            "backgroundColor": "#0B0B0F",
-            "image": "./assets/images/splash-icon.png",
-            "imageWidth": 76
+            "backgroundColor": "#16133A",
+            "image": "./assets/images/branding/app-icon-dark.png"
           }
         }
       ],
@@ -105,6 +104,24 @@
       [
         "expo-alternate-app-icons",
         [
+          {
+            "name": "Light",
+            "ios": "./assets/images/branding/app-icon-light.png",
+            "android": {
+              "foregroundImage": "./assets/images/branding/app-icon-light-foreground.png",
+              "monochromeImage": "./assets/images/branding/app-icon-light-monochrome.png",
+              "backgroundColor": "#FFF7F0"
+            }
+          },
+          {
+            "name": "Dark",
+            "ios": "./assets/images/branding/app-icon-dark.png",
+            "android": {
+              "foregroundImage": "./assets/images/branding/app-icon-dark-foreground.png",
+              "monochromeImage": "./assets/images/branding/app-icon-dark-monochrome.png",
+              "backgroundColor": "#16133A"
+            }
+          },
           {
             "name": "IronMan",
             "ios": "./assets/images/launcher-icons/ironMan/ios.png",

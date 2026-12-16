@@ -289,15 +289,21 @@ describe('runLibraryScan: incremental', () => {
     expect(mockedUpsert).not.toHaveBeenCalled();
   });
 
-  it('persiste en lotes acotados para bibliotecas grandes', async () => {
+  it('persiste en lotes acotados y cede el hilo entre ellos', async () => {
     const tracks = Array.from({ length: 250 }, (_, index) => device(`n-${index}`, 100 + index));
     mockedEnumerate.mockResolvedValueOnce(tracks);
+    const yieldSpy = jest.spyOn(global, 'setTimeout');
 
-    await runLibraryScan();
+    try {
+      await runLibraryScan();
 
-    expect(mockedUpsert).toHaveBeenCalledTimes(3);
-    expect(mockedUpsert.mock.calls.map(([batch]) => batch.length)).toEqual([100, 100, 50]);
-    expect(mockedRead).toHaveBeenCalledTimes(250);
+      expect(mockedUpsert).toHaveBeenCalledTimes(3);
+      expect(mockedUpsert.mock.calls.map(([batch]) => batch.length)).toEqual([100, 100, 50]);
+      expect(mockedRead).toHaveBeenCalledTimes(250);
+      expect(yieldSpy.mock.calls.filter(([, delay]) => delay === 0).length).toBeGreaterThanOrEqual(3);
+    } finally {
+      yieldSpy.mockRestore();
+    }
   });
 });
 

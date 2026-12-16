@@ -186,7 +186,7 @@ export default function AudiobooksScreen() {
             compact: 'Cuadrícula densa de portadas.',
             smallIcons: 'Portadas grandes para explorar la colección.',
           }}
-          accessibilityHint="Abre las opciones Lista de audiolibros, Catálogo en cuadrícula y Vista de colección"
+          accessibilityHint="Abre las opciones de estilo de visualización"
         />
       </View>
       {/* El índice alfabético solo aplica a la vista de lista. */}

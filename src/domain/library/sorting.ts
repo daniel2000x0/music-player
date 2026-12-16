@@ -38,9 +38,30 @@ function compareNullableNumber(a: number | null, b: number | null, direction: 'a
   return direction === 'asc' ? left - right : right - left;
 }
 
+type SongSortEntry = {
+  song: Song;
+  title: string;
+  artist: string;
+  album: string;
+};
+
+/** Precalcula claves de texto una vez por canción para evitar trabajo repetido en el comparador. */
+function decorateSongs(songs: Song[]): SongSortEntry[] {
+  return songs.map((song) => ({
+    song,
+    title: song.title,
+    artist: song.artist,
+    album: song.album,
+  }));
+}
+
+function undecorateSongs(entries: SongSortEntry[]): Song[] {
+  return entries.map((entry) => entry.song);
+}
+
 export function sortSongs(songs: Song[], key: SongSortKey): Song[] {
-  const copy = [...songs];
-  copy.sort((a, b) => {
+  const entries = decorateSongs(songs);
+  entries.sort((a, b) => {
     switch (key) {
       case 'title-asc':
         return compareText(a.title, b.title);
@@ -55,26 +76,26 @@ export function sortSongs(songs: Song[], key: SongSortKey): Song[] {
       case 'album-desc':
         return compareText(b.album, a.album) || compareText(a.title, b.title);
       case 'duration-asc':
-        return compareNumber(a.duration, b.duration);
+        return compareNumber(a.song.duration, b.song.duration);
       case 'duration-desc':
-        return compareNumber(b.duration, a.duration);
+        return compareNumber(b.song.duration, a.song.duration);
       case 'added-asc':
-        return compareNumber(a.addedAt, b.addedAt);
+        return compareNumber(a.song.addedAt, b.song.addedAt);
       case 'added-desc':
-        return compareNumber(b.addedAt, a.addedAt);
+        return compareNumber(b.song.addedAt, a.song.addedAt);
       case 'plays-asc':
-        return compareNumber(a.playCount, b.playCount);
+        return compareNumber(a.song.playCount, b.song.playCount);
       case 'plays-desc':
-        return compareNumber(b.playCount, a.playCount);
+        return compareNumber(b.song.playCount, a.song.playCount);
       case 'lastPlayed-asc':
-        return compareNullableNumber(a.lastPlayedAt, b.lastPlayedAt, 'asc');
+        return compareNullableNumber(a.song.lastPlayedAt, b.song.lastPlayedAt, 'asc');
       case 'lastPlayed-desc':
-        return compareNullableNumber(a.lastPlayedAt, b.lastPlayedAt, 'desc');
+        return compareNullableNumber(a.song.lastPlayedAt, b.song.lastPlayedAt, 'desc');
       default:
         return 0;
     }
   });
-  return copy;
+  return undecorateSongs(entries);
 }
 
 export function sortAlbums(albums: Album[], key: AlbumSortKey): Album[] {

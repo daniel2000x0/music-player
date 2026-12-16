@@ -105,6 +105,15 @@ describe('library.store: fallos visibles en la UI', () => {
     });
   });
 
+  it('normaliza null al sincronizar sin pistas pendientes', async () => {
+    await expect(
+      useLibraryStore.getState().sync(null as unknown as undefined)
+    ).resolves.toBeUndefined();
+
+    expect(mockedRunLibraryScan).toHaveBeenCalledTimes(1);
+    expect(useLibraryStore.getState().error).toBeNull();
+  });
+
   it('guarda el resumen del escaneo y limpia el progreso al terminar', async () => {
     mockedRunLibraryScan.mockImplementationOnce(async (onProgress) => {
       onProgress?.({ phase: 'enumerate', processed: 0, total: 0 });

@@ -522,18 +522,64 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
     applyLibraryRefresh: () => {
       const state = get();
-      if (state.queue.length === 0) {
+      if (state.queue.length === 0 && !state.currentSong) {
         return;
       }
       const byId = new Map(useLibraryStore.getState().songs.map((song) => [song.id, song]));
-      const queue = state.queue.map((song) => byId.get(song.id) ?? song);
-      const currentSong = state.currentSong
-        ? byId.get(state.currentSong.id) ?? state.currentSong
-        : null;
+      const queue = state.queue
+        .filter((song) => byId.has(song.id))
+        .map((song) => byId.get(song.id) ?? song);
+      const currentSong =
+        state.currentSong && byId.has(state.currentSong.id)
+          ? byId.get(state.currentSong.id) ?? state.currentSong
+          : null;
+      const removedCurrent = state.currentSong !== null && currentSong === null;
       const changed =
         currentSong !== state.currentSong ||
+        queue.length !== state.queue.length ||
         queue.some((song, index) => song !== state.queue[index]);
       if (!changed) {
+        return;
+      }
+
+      if (queue.length === 0) {
+        stopAndClear();
+        set({
+          queue: [],
+          currentSong: null,
+          isPlaying: false,
+          isBuffering: false,
+          listenedSeconds: 0,
+          recordedSongId: null,
+        });
+        setPlaybackProgress(0, 0);
+        void flushSessionPersistence()
+          .then(() => playbackSessionRepository.clear())
+          .catch((error: unknown) => logError('player-store', 'clearSession', error));
+        return;
+      }
+
+      if (removedCurrent) {
+        const oldIndex = state.queue.findIndex((song) => song.id === state.currentSong?.id);
+        const next = queue[Math.min(Math.max(oldIndex, 0), queue.length - 1)] ?? queue[0];
+        stopAndClear();
+        set({
+          queue,
+          currentSong: next,
+          isPlaying: false,
+          isBuffering: false,
+          listenedSeconds: 0,
+          recordedSongId: null,
+        });
+        resetPlaybackProgress(next.duration);
+        rebuildQueue(queue, {
+          currentSongId: next.id,
+          loop: state.repeatMode,
+          shuffle: state.shuffle,
+          position: 0,
+          playing: false,
+        });
+        saveSessionNow(() => buildSession(get()));
         return;
       }
 

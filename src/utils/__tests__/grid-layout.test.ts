@@ -8,8 +8,11 @@ jest.mock('@/global.css', () => ({}));
 describe('getGridMetrics', () => {
   it.each([
     ['list', 1, false, 'block'],
-    ['compact', 4, true, 'icon'],
+    ['cards', 2, true, 'block'],
     ['smallIcons', 3, true, 'icon'],
+    ['compact', 4, true, 'icon'],
+    ['denseIcons', 5, true, 'icon'],
+    ['microIcons', 6, true, 'icon'],
   ] as const)('%s usa %i columnas', (mode, columns, isGrid, variant) => {
     const metrics = getGridMetrics(mode, 390);
 
@@ -56,6 +59,27 @@ describe('getGridMetrics', () => {
     expect(tablet.columns).toBe(6);
     // La celda crece algo, pero nunca hasta volverse una portada gigante.
     expect(tablet.tileWidth).toBeLessThanOrEqual(160);
+  });
+
+  it('mantiene las tarjetas en dos columnas con celdas anchas', () => {
+    const phone = getGridMetrics('cards', 390);
+    const narrow = getGridMetrics('cards', 320);
+
+    expect(phone.columns).toBe(2);
+    expect(phone.variant).toBe('block');
+    expect(phone.tileWidth).toBeGreaterThan(120);
+    expect(narrow.columns).toBe(2);
+  });
+
+  it('densa la rejilla a cinco columnas sin bajar del tamaño táctil', () => {
+    const narrow = getGridMetrics('denseIcons', 320);
+    const phone = getGridMetrics('denseIcons', 390);
+    const tablet = getGridMetrics('denseIcons', 800);
+
+    expect(narrow.columns).toBe(5);
+    expect(narrow.tileWidth).toBeGreaterThanOrEqual(48);
+    expect(phone.columns).toBe(5);
+    expect(tablet.columns).toBe(9);
   });
 
   it('densifica la cuadrícula compacta en tablets sin pasar del máximo', () => {

@@ -1,3 +1,5 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+
 import { getDatabase } from '@/data/db/database';
 import { runInTransaction } from '@/data/db/transaction';
 import { audiobookRepository } from '@/data/repositories/audiobook.repository';
@@ -327,6 +329,34 @@ async function getOrCreateAlbumId(
   return result.lastInsertRowId;
 }
 
+/**
+ * Libera una URI ocupada por OTRA fila para que un upsert/reubicación no choque
+ * con `songs.uri` UNIQUE (error 19). La fila dueña ya no representa este archivo,
+ * así que se le asigna una URI tumba estable y se marca no disponible, sin borrar
+ * la fila (conserva favoritos/historial/playlists).
+ */
+async function releaseUriConflict(
+  db: SQLiteDatabase,
+  uri: string,
+  keepMediaId: string
+): Promise<void> {
+  const conflict = await db.getFirstAsync<{ id: number; media_id: string; is_available: number }>(
+    'SELECT id, media_id, is_available FROM songs WHERE uri = ? AND media_id != ?',
+    uri,
+    keepMediaId
+  );
+  if (!conflict) {
+    return;
+  }
+  await db.runAsync(
+    `UPDATE songs
+     SET uri = CASE WHEN uri LIKE 'orphan://song/%' THEN uri ELSE 'orphan://song/' || id END,
+         is_available = 0
+     WHERE id = ?`,
+    conflict.id
+  );
+}
+
 export const songRepository = {
   /**
    * Estado guardado que necesita el diff del escaneo (`M-04`).
@@ -368,7 +398,7 @@ export const songRepository = {
    *
    * LÓGICA: el llamador entrega lotes acotados (ver `PERSIST_BATCH`). Dentro
    * de una sola transacción se resuelven artistas/álbumes con caché y se
-   * escriben sentencias de 50 filas: en bibliotecas grandes esto reduce miles
+   * escriben sentencias de 45 filas: en bibliotecas grandes esto reduce miles
    * de viajes al bridge nativo a decenas.
    *
    * NO resetea `is_available` de toda la tabla: la poda es explícita con
@@ -409,6 +439,12 @@ export const songRepository = {
       // 45 filas × 20 parámetros = 900, por debajo del límite de 999 de SQLite.
       const CHUNK_SIZE = 45;
       for (const chunk of chunksOf(rows, CHUNK_SIZE)) {
+        // Un URI puede quedar "secuestrado" por otra fila con distinto media_id
+        // (p. ej. MediaStore reasignó el id). Liberarlo antes evita UNIQUE(uri)=19.
+        for (const { item } of chunk) {
+          await releaseUriConflict(db, item.uri, item.mediaId);
+        }
+
         const placeholders = chunk
           .map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)')
           .join(',');
@@ -471,8 +507,8 @@ export const songRepository = {
    *
    * LÓGICA: se actualiza la MISMA fila (no se inserta otra), así que sobreviven
    * el id interno, favoritos, historial, playlists y las correcciones manuales.
-   * Ante un `media_id`/`uri` ya ocupado por otra fila se aborta sin tocar nada:
-   * es mejor dejar el escaneo normal decidir que fusionar canciones distintas.
+   * Si el nuevo `media_id`/`uri` ya lo ocupa otra fila, se libera ese conflicto
+   * (se tumba su URI y se marca no disponible) para evitar `UNIQUE` code 19.
    */
   async relocateSong(params: {
     oldMediaId: string;
@@ -493,15 +529,15 @@ export const songRepository = {
       if (!row) {
         return;
       }
-      const conflict = await db.getFirstAsync<{ id: number }>(
-        'SELECT id FROM songs WHERE (media_id = ? OR uri = ?) AND id != ?',
-        next.mediaId,
-        next.uri,
-        row.id
+      const mediaConflict = await db.getFirstAsync<{ id: number }>(
+        'SELECT id FROM songs WHERE id != ? AND media_id = ?',
+        row.id,
+        next.mediaId
       );
-      if (conflict) {
+      if (mediaConflict) {
         return;
       }
+      await releaseUriConflict(db, next.uri, oldMediaId);
 
       await db.runAsync(
         `UPDATE songs

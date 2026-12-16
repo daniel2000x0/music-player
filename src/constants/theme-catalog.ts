@@ -5,17 +5,22 @@ import type { ImageSourcePropType } from 'react-native';
 import type { LiteralKey } from '@/i18n';
 import type { ThemeMode } from '@/types/settings';
 
+/** Iconos y logo de marca, importados de forma estática para que Metro los resuelva. */
+export const APP_ICON_LIGHT: ImageSourcePropType = require('../../assets/images/branding/app-icon-light.png');
+export const APP_ICON_DARK: ImageSourcePropType = require('../../assets/images/branding/app-icon-dark.png');
+export const LOGO_HORIZONTAL: ImageSourcePropType = require('../../assets/images/branding/logo-horizontal.png');
+
 /**
  * Logotipo predeterminado de la app. Se usa como fallback para temas sin imagen
- * específica asignada. Importación estática para que Metro lo resuelva.
+ * específica asignada.
  */
 export const DEFAULT_THEME_LOGO: ImageSourcePropType = require('../../assets/images/defaultLogo.png');
 
-/** Imagen específica del tema claro (selector/preview en app). */
-export const LIGHT_THEME_LOGO: ImageSourcePropType = require('../../assets/images/themesIcons/defaultlight/lighticon (1).jpg');
+/** Imagen específica del tema claro (selector/preview y splash interno). */
+export const LIGHT_THEME_LOGO: ImageSourcePropType = APP_ICON_LIGHT;
 
-/** Imagen específica del tema oscuro (selector/preview en app). */
-export const DARK_THEME_LOGO: ImageSourcePropType = require('../../assets/images/themesIcons/defaultdark/darckicon.jpg');
+/** Imagen específica del tema oscuro (selector/preview y splash interno). */
+export const DARK_THEME_LOGO: ImageSourcePropType = APP_ICON_DARK;
 
 /**
  * Logotipo específico del tema Hunger Games.
@@ -43,14 +48,14 @@ export const THEME_CATALOG: readonly ThemeCatalogItem[] = [
     id: 'light',
     label: 'Claro',
     icon: LIGHT_THEME_LOGO,
-    appIcon: null,
+    appIcon: 'Light',
     swatch: '#12B76A',
   },
   {
     id: 'dark',
     label: 'Oscuro',
     icon: DARK_THEME_LOGO,
-    appIcon: null,
+    appIcon: 'Dark',
     swatch: '#FF3D1F',
   },
   {

@@ -5,7 +5,7 @@ import {
   useSegments,
 } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -13,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { AudioBridge } from '@/components/audio-bridge';
 import { MiniPlayer } from '@/components/mini-player';
 import { NoticeBanner } from '@/components/notice-banner';
+import { ThemedSplash } from '@/components/themed-splash';
 import { TabBarBaseHeight } from '@/constants/theme';
 import { useLibraryStore } from '@/stores/library.store';
 import { usePlayerStore } from '@/stores/player.store';
@@ -47,6 +48,7 @@ export default function RootLayout() {
   const navigationTheme = useNavigationTheme();
   const reducedMotion = useReducedMotion();
   const hydrated = useSettingsStore((state) => state.hydrated);
+  const [isReady, setIsReady] = useState(false);
   const showMiniPlayer = pathname !== '/player';
 
   // El mini-reproductor se apoya justo encima de la barra de pestañas
@@ -73,8 +75,17 @@ export default function RootLayout() {
         logError('settings', 'hydrate-failed', error);
         useSettingsStore.setState({ hydrated: true });
       })
-      .finally(() => SplashScreen.hide());
+      .finally(() => setIsReady(true));
   }, []);
+
+  // El splash nativo solo conoce claro/oscuro del sistema. En cuanto se lee el
+  // tema guardado se oculta y lo reemplaza la pantalla de carga temática.
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+    void SplashScreen.hideAsync().catch(() => undefined);
+  }, [hydrated]);
 
   // Guarda la posición de los audiolibros para «Continuar escuchando».
   useEffect(() => startAudiobookProgressTracking(), []);
@@ -89,9 +100,14 @@ export default function RootLayout() {
     document.documentElement.style.setProperty('color-scheme', scheme);
   }, [scheme]);
 
-  // La UI no se monta hasta conocer el tema real; el splash sigue visible.
+  // La UI no se monta hasta conocer el tema real; el splash nativo sigue visible.
   if (!hydrated) {
     return null;
+  }
+
+  // Con el tema ya conocido, la carga restante usa el logo del tema activo.
+  if (!isReady) {
+    return <ThemedSplash />;
   }
 
   return (

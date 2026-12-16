@@ -1,6 +1,20 @@
 # Mi Música
 
-Reproductor y administrador de música local para Android, construido con React Native, Expo y TypeScript. Lee la mediateca del dispositivo, guarda la información administrativa en SQLite y permite reproducir, organizar y buscar canciones sin conexión.
+<p align="center">
+  <img src="assets/images/branding/logo-horizontal.png" alt="Mi Música" width="420" />
+</p>
+
+## Descripción
+
+Mi Música es un reproductor y administrador de música local para Android, construido con React Native, Expo y TypeScript. Lee la mediateca del dispositivo, guarda la información administrativa en SQLite y permite reproducir, organizar y buscar canciones sin conexión.
+
+La biblioteca reúne canciones, álbumes, artistas, audiolibros, favoritos y playlists. El reproductor funciona en segundo plano, se controla desde la notificación, la pantalla de bloqueo y un widget de inicio, y conserva la posición de escucha de cada capítulo. Todo ocurre en el dispositivo: no hace falta una cuenta ni conexión para escuchar la música ya descargada.
+
+El aspecto se adapta al tema elegido (claro, oscuro o familias de superhéroes). El icono del launcher y la pantalla de carga también siguen esa identidad: el splash nativo usa la variante clara u oscura según el sistema y, una vez leído el tema guardado, una pantalla de carga interna muestra el logo correspondiente.
+
+### Descripción corta para tiendas
+
+Mi Música es tu reproductor local sin conexión: organiza canciones y audiolibros, recuerda lo que escuchaste y se controla desde la notificación, la pantalla de bloqueo y un widget. Sin cuentas ni servicios en la nube.
 
 ## Funcionalidades
 
@@ -68,6 +82,7 @@ requieren una compilación nueva; no se pueden aplicar con una actualización OT
 
 ## Estructura
 
+- `assets/images/branding/`: iconos del launcher, variantes clara/oscura y logo horizontal.
 - `src/app/`: rutas de Expo Router (pantallas y layouts).
 - `src/components/`: componentes de interfaz; `audio-bridge-inner.tsx` conecta el motor con los stores y el widget.
 - `src/services/`: acceso a la mediateca, motor de audio (`expo-audio`), portadas, persistencia y sincronización del widget.

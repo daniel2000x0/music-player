@@ -3,13 +3,16 @@
  *
  * LÓGICA:
  * - `list`       → una fila por elemento (la vista histórica de la app).
- * - `compact`    → cuadrícula de 4 columnas, celdas de icono.
+ * - `cards`      → cuadrícula de 2 columnas, tarjetas con portada y artista.
  * - `smallIcons` → cuadrícula de 3 columnas, celdas de icono.
+ * - `compact`    → cuadrícula de 4 columnas, celdas de icono.
+ * - `denseIcons` → cuadrícula de 5 columnas, celdas de icono muy densas.
+ * - `microIcons` → cuadrícula de 6 columnas, celdas de icono ultra densas.
  *
  * Los valores antiguos se normalizan al leer para que cambiar de vista no
  * rompa preferencias guardadas.
  */
-export const VIEW_MODES = ['list', 'compact', 'smallIcons'] as const;
+export const VIEW_MODES = ['list', 'cards', 'smallIcons', 'compact', 'denseIcons', 'microIcons'] as const;
 
 export type ViewMode = (typeof VIEW_MODES)[number];
 
@@ -44,8 +47,11 @@ export function normalizeViewMode(value: unknown): ViewMode | undefined {
 /** Columnas de cada estilo. La lista usa 1 porque es una fila completa. */
 export const VIEW_MODE_COLUMNS: Record<ViewMode, number> = {
   list: 1,
-  compact: 4,
+  cards: 2,
   smallIcons: 3,
+  compact: 4,
+  denseIcons: 5,
+  microIcons: 6,
 };
 
 /** A partir de 3 columnas la celda es una miniatura; antes, una tarjeta. */

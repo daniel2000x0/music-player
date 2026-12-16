@@ -138,28 +138,21 @@ export function AudioBridge() {
       ) {
         reconcileMediaWidget();
       }
-      // Una reubicación conserva el id de SQLite pero cambia la URI y la
-      // carátula. Refrescar la cola evita que la notificación siga apuntando al
-      // archivo (o al arte) que ya no existe.
+      // Sincroniza cola y pista actual cuando la biblioteca cambia: elimina
+      // pistas borradas/no disponibles y refresca metadatos/URI/carátula.
       if (state.songs !== previous.songs) {
-        const before = new Map(previous.songs.map((song) => [song.id, song]));
-        const moved = state.songs.some((song) => {
-          const previousSong = before.get(song.id);
-          return (
-            previousSong &&
-            (previousSong.uri !== song.uri || previousSong.artwork !== song.artwork)
-          );
-        });
-        if (moved) {
-          usePlayerStore.getState().applyLibraryRefresh();
+        const player = usePlayerStore.getState();
+        if (player.queue.length > 0 || player.currentSong) {
+          player.applyLibraryRefresh();
         }
       }
     });
-    // Un cambio en MediaStore (mover/renombrar un archivo mientras la app está
-    // abierta) dispara el mismo escaneo incremental que el arranque. El observador
-    // agrupa las ráfagas de eventos de Android en una sola sincronización.
-    const unsubscribeMediaChanges = watchMediaLibraryChanges(() => {
-      void useLibraryStore.getState().sync();
+    // Un cambio en MediaStore (agregar/mover/renombrar un archivo mientras la
+    // app está abierta) dispara la sincronización. El observador agrupa ráfagas
+    // y entrega ids nuevos de iOS o la marca de agua para Android; el store
+    // elige entre la vía rápida y el escaneo completo.
+    const mediaChanges = watchMediaLibraryChanges((hints) => {
+      void useLibraryStore.getState().sync(hints);
     });
     // Al pasar a segundo plano se fuerza la escritura de la sesión pendiente:
     // Android puede matar el proceso sin dar otra oportunidad (`05` §7.3). Al
@@ -176,7 +169,9 @@ export function AudioBridge() {
       void hydrateNotificationPermission();
       if (wasInBackground) {
         wasInBackground = false;
-        void useLibraryStore.getState().sync();
+        // El observador guardó lo que pasó en segundo plano; consumirlo evita
+        // repetir el evento y cubre el caso de que MediaStore indexara tarde.
+        void useLibraryStore.getState().sync(mediaChanges.consumePending() ?? undefined);
       }
     });
 
@@ -195,7 +190,7 @@ export function AudioBridge() {
       unsubscribeWidgetProgress();
       unsubscribeWidgetReconcile();
       unsubscribeWidgetInteractions();
-      unsubscribeMediaChanges();
+      mediaChanges.unsubscribe();
       appStateSubscription.remove();
     };
   }, [syncStatus, syncTrack, syncLockScreen, syncSessionState]);

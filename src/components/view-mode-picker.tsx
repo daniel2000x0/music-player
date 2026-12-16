@@ -19,25 +19,41 @@ import type { ViewMode, ViewModeTab } from '@/types/view-mode';
 
 const MODE_ICONS: Record<ViewMode, keyof typeof Ionicons.glyphMap> = {
   list: 'list-outline',
-  compact: 'grid-outline',
+  cards: 'albums-outline',
   smallIcons: 'apps-outline',
+  compact: 'grid-outline',
+  denseIcons: 'apps',
+  microIcons: 'keypad-outline',
 };
 
 /** La etiqueta es una clave del catálogo: cambia con el idioma de la app. */
 const MODE_LABELS: Record<ViewMode, LiteralKey> = {
   list: 'Lista',
-  compact: 'Compacto',
+  cards: 'Tarjetas grandes',
   smallIcons: 'Iconos pequeños',
+  compact: 'Compacto',
+  denseIcons: 'Muy compacto',
+  microIcons: 'Ultra compacto',
 };
 
 /** La descripción indica el número de columnas para que no haya dudas. */
 const MODE_DESCRIPTIONS: Record<ViewMode, LiteralKey> = {
   list: 'Una fila por elemento',
-  compact: 'Cuadrícula densa',
+  cards: 'Dos columnas con portada y artista',
   smallIcons: 'Cuadrícula amplia',
+  compact: 'Cuadrícula densa',
+  denseIcons: 'Cuadrícula muy densa',
+  microIcons: 'Cuadrícula ultra densa',
 };
 
-const MODE_ORDER: readonly ViewMode[] = ['list', 'compact', 'smallIcons'];
+const MODE_ORDER: readonly ViewMode[] = [
+  'list',
+  'cards',
+  'smallIcons',
+  'compact',
+  'denseIcons',
+  'microIcons',
+];
 
 /**
  * Selector de estilo de visualización. Se coloca en la barra de herramientas
@@ -95,7 +111,7 @@ export function ViewModePicker({
         accessibilityLabel={tr('Estilo de visualización')}
         accessibilityValue={{ text: tr(labelFor(mode)) }}
         accessibilityHint={tr(
-          accessibilityHint ?? 'Abre las opciones Lista, Compacto e Iconos pequeños'
+          accessibilityHint ?? 'Abre las opciones de estilo de visualización'
         )}>
         <Ionicons name={MODE_ICONS[mode]} size={16} color={theme.text} />
         {showLabel ? (

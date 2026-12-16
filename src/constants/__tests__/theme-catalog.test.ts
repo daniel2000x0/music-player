@@ -23,9 +23,9 @@ describe('theme catalog', () => {
     ]);
   });
 
-  it('reserva el icono nativo por defecto para claro y oscuro', () => {
-    expect(themeAppIcon('light')).toBeNull();
-    expect(themeAppIcon('dark')).toBeNull();
+  it('asigna iconos nativos propios a claro y oscuro', () => {
+    expect(themeAppIcon('light')).toBe('Light');
+    expect(themeAppIcon('dark')).toBe('Dark');
   });
 
   it('asigna imágenes específicas para claro y oscuro', () => {

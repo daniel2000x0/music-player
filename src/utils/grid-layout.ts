@@ -38,16 +38,42 @@ const MIN_BLOCK_TILE = 120;
  */
 const TARGET_ICON_TILE = 104;
 const TARGET_COMPACT_TILE = 84;
+const TARGET_CARD_TILE = 190;
+const TARGET_DENSE_TILE = 64;
+const TARGET_MICRO_TILE = 54;
+
+/** Ancho objetivo por modo: tarjetas anchas, iconos medianos y rejillas densas. */
+const TARGET_TILE: Record<ViewMode, number> = {
+  list: TARGET_ICON_TILE,
+  cards: TARGET_CARD_TILE,
+  smallIcons: TARGET_ICON_TILE,
+  compact: TARGET_COMPACT_TILE,
+  denseIcons: TARGET_DENSE_TILE,
+  microIcons: TARGET_MICRO_TILE,
+};
 
 /** Tope de columnas por modo para que la celda siga siendo legible. */
 const MAX_COLUMNS: Record<ViewMode, number> = {
   list: 1,
-  compact: 7,
+  cards: 4,
   smallIcons: 6,
+  compact: 7,
+  denseIcons: 9,
+  microIcons: 10,
 };
 
 /** Ancho máximo de una celda antes de preferir una columna adicional. */
 const MAX_TILE = 160;
+
+/** Las tarjetas toleran celdas más anchas; las rejillas densas se quedan cortas. */
+const MAX_TILE_BY_MODE: Record<ViewMode, number> = {
+  list: MAX_TILE,
+  cards: 220,
+  smallIcons: MAX_TILE,
+  compact: MAX_TILE,
+  denseIcons: 120,
+  microIcons: 96,
+};
 
 /**
  * Ajustes por pantalla. Las portadas de audiolibro necesitan celdas más
@@ -83,10 +109,8 @@ function countColumns(
   }
   const base = options?.minColumns ?? VIEW_MODE_COLUMNS[mode];
   const max = options?.maxColumns ?? MAX_COLUMNS[mode];
-  const target =
-    options?.targetTile ??
-    (mode === 'compact' ? TARGET_COMPACT_TILE : TARGET_ICON_TILE);
-  const maxTile = options?.maxTile ?? MAX_TILE;
+  const target = options?.targetTile ?? TARGET_TILE[mode];
+  const maxTile = options?.maxTile ?? MAX_TILE_BY_MODE[mode];
   let columns = Math.max(base, Math.min(max, Math.round(usable / target) || base));
   while (columns < max && (usable - gap * (columns - 1)) / columns > maxTile) {
     columns += 1;

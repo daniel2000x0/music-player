@@ -158,6 +158,8 @@ export async function runLibraryScan(
   for (let start = 0; start < pending.length; start += HYDRATE_BATCH) {
     const batch = pending.slice(start, start + HYDRATE_BATCH);
     const scanned = await mapLimit(batch, TAG_CONCURRENCY, (track) => readDeviceTrack(track));
+    // Cede el hilo JS entre lotes para no congelar la UI en bibliotecas grandes.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const readable = scanned.filter((song): song is ScannedSong => song !== null);
     skipped += batch.length - readable.length;
 
@@ -344,6 +346,108 @@ export async function runLibraryScan(
     updated: diff.updated.length,
     unchanged: diff.unchanged.length,
     missing: diff.missing.length,
+    skipped,
+    artworkRepairs,
+    durationMs: finishedAt - startedAt,
+    finishedAt,
+  };
+}
+
+/**
+ * Vía rápida para archivos recién agregados.
+ *
+ * Contrato: el llamador entrega SOLO pistas que la mediateca acaba de anunciar
+ * (ids del evento de iOS o `creationTime >= marca de agua` en Android). Esta
+ * función NO poda ni decide reubicaciones: si algún id ya estaba en SQLite
+ * devuelve `null` para que el escaneo completo haga esa reconciliación con sus
+ * reglas de huella/nombre. Así la latencia de "aparece ya" no sacrifica
+ * favoritos ni historial cuando el archivo fue movido.
+ */
+export async function ingestNewDeviceTracks(
+  tracks: readonly DeviceTrack[],
+  onProgress?: ScanProgressListener,
+  options: LibraryScanOptions = {}
+): Promise<ScanReport | null> {
+  const startedAt = Date.now();
+  emitProgress(onProgress, { phase: 'enumerate', processed: tracks.length, total: tracks.length });
+
+  const [ignored, stored] = await Promise.all([
+    songRepository.getIgnoredMediaIds(),
+    songRepository.getScanState(),
+  ]);
+  const storedById = new Map(stored.map((track) => [track.mediaId, track]));
+  const seen = new Set<string>();
+  const pending: DeviceTrack[] = [];
+
+  for (const track of tracks) {
+    if (ignored.has(track.mediaId) || seen.has(track.mediaId)) {
+      continue;
+    }
+    seen.add(track.mediaId);
+    if (storedById.has(track.mediaId)) {
+      // Reaparecido, modificado o duplicado de la marca de agua inclusiva:
+      // el camino correcto es el diff completo, con reubicación y poda.
+      return null;
+    }
+    pending.push(track);
+  }
+
+  const total = pending.length;
+  let skipped = 0;
+  let persisted = 0;
+  let artworkRepairs = 0;
+  const changedMediaIds = new Set<string>();
+  emitProgress(onProgress, { phase: 'hydrate', processed: 0, total, mode: 'incremental' });
+
+  for (let start = 0; start < pending.length; start += HYDRATE_BATCH) {
+    const batch = pending.slice(start, start + HYDRATE_BATCH);
+    const scanned = await mapLimit(batch, TAG_CONCURRENCY, (track) => readDeviceTrack(track));
+    // Cede el hilo JS entre lotes para no congelar la UI en bibliotecas grandes.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const readable = scanned.filter((song): song is ScannedSong => song !== null);
+    skipped += batch.length - readable.length;
+
+    if (readable.length > 0) {
+      await assignAlbumArtwork(readable);
+      for (let offset = 0; offset < readable.length; offset += PERSIST_BATCH) {
+        await songRepository.upsertBatch(readable.slice(offset, offset + PERSIST_BATCH));
+      }
+      for (const song of readable) {
+        changedMediaIds.add(song.mediaId);
+      }
+      persisted += readable.length;
+    }
+
+    const processed = start + batch.length;
+    emitProgress(onProgress, { phase: 'hydrate', processed, total, mode: 'incremental' });
+    emitProgress(onProgress, { phase: 'persist', processed, total, mode: 'incremental' });
+  }
+
+  if (persisted > 0) {
+    await songRepository.reclassifyAudiobooks({
+      autoDetect: options.audiobookAutoDetect ?? true,
+      thresholdMinutes: options.audiobookThresholdMinutes,
+    });
+    try {
+      const artworkReport = await reconcileAudiobookArtwork({
+        dirtyMediaIds: [...changedMediaIds],
+      });
+      artworkRepairs = artworkReport.updated + artworkReport.cleared;
+    } catch (error) {
+      logError('library-scan', 'audiobook-artwork-fast', error);
+    }
+  }
+
+  const finishedAt = Date.now();
+  emitProgress(onProgress, { phase: 'done', processed: total, total, mode: 'incremental' });
+
+  return {
+    mode: 'incremental',
+    deviceTotal: tracks.length,
+    added: persisted,
+    updated: 0,
+    unchanged: seen.size - total,
+    missing: 0,
     skipped,
     artworkRepairs,
     durationMs: finishedAt - startedAt,
