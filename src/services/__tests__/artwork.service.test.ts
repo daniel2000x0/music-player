@@ -1,6 +1,7 @@
 import { extractFlacArtwork } from '@/domain/artwork/flac';
 import { extractId3Artwork, parseId3TagSize } from '@/domain/artwork/id3';
 import { extractMp4Artwork } from '@/domain/artwork/mp4';
+import { extractOggArtwork } from '@/domain/artwork/ogg';
 import { logError } from '@/services/error-log.service';
 import {
   MAX_ATTEMPTS_PER_ALBUM,
@@ -44,6 +45,10 @@ jest.mock('@/domain/artwork/flac', () => ({
   extractFlacArtwork: jest.fn(),
 }));
 
+jest.mock('@/domain/artwork/ogg', () => ({
+  extractOggArtwork: jest.fn(),
+}));
+
 jest.mock('@/services/error-log.service', () => ({
   logError: jest.fn(),
 }));
@@ -52,6 +57,7 @@ const mockedExtractId3Artwork = jest.mocked(extractId3Artwork);
 const mockedParseId3TagSize = jest.mocked(parseId3TagSize);
 const mockedExtractMp4Artwork = jest.mocked(extractMp4Artwork);
 const mockedExtractFlacArtwork = jest.mocked(extractFlacArtwork);
+const mockedExtractOggArtwork = jest.mocked(extractOggArtwork);
 const mockedLogError = jest.mocked(logError);
 
 /** Firma JPEG mínima; `sniffArtworkMime` solo necesita FF D8 FF. */
@@ -103,6 +109,7 @@ beforeEach(() => {
   mockedExtractId3Artwork.mockReturnValue(null);
   mockedExtractMp4Artwork.mockResolvedValue(null);
   mockedExtractFlacArtwork.mockResolvedValue(null);
+  mockedExtractOggArtwork.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -433,6 +440,16 @@ describe('extractores de otros contenedores', () => {
       resolveArtworkUri({ mediaId: 'flac-1', uri: 'file:///music/cancion.flac' })
     ).resolves.toBe('file:///documents/artwork/flac-1.png');
     expect(mockedExtractFlacArtwork).toHaveBeenCalledTimes(1);
+  });
+
+  it('usa el extractor Ogg/Opus cuando el archivo empieza por OggS', async () => {
+    __seedFile('file:///music/cancion.opus', new TextEncoder().encode('OggSxxxx'));
+    mockedExtractOggArtwork.mockResolvedValueOnce({ data: JPEG, mime: 'image/jpeg' });
+
+    await expect(
+      resolveArtworkUri({ mediaId: 'opus-1', uri: 'file:///music/cancion.opus' })
+    ).resolves.toBe('file:///documents/artwork/opus-1.jpg');
+    expect(mockedExtractOggArtwork).toHaveBeenCalledTimes(1);
   });
 });
 

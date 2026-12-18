@@ -148,7 +148,7 @@ function keyValue(entry: string): [string, string] | null {
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 /** Decodifica base64 ignorando espacios y el relleno; `null` si no hay datos. */
-function decodeBase64(input: string): Uint8Array | null {
+export function decodeBase64(input: string): Uint8Array | null {
   const clean = input.replace(/[^A-Za-z0-9+/=]/g, '');
   if (clean.length === 0) {
     return null;
@@ -179,7 +179,7 @@ function decodeBase64(input: string): Uint8Array | null {
  * Parsea el contenido de un bloque PICTURE (o de un METADATA_BLOCK_PICTURE ya
  * decodificado): tipo (4) + MIME + descripción + dimensiones + datos.
  */
-function parseFlacPicture(data: Uint8Array): FlacPicture | null {
+export function parseFlacPicture(data: Uint8Array): FlacPicture | null {
   if (data.length < 8) {
     return null;
   }

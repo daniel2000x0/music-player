@@ -10,6 +10,7 @@ import {
 import { extractFlacArtwork } from '@/domain/artwork/flac';
 import { extractId3Artwork, parseId3TagSize } from '@/domain/artwork/id3';
 import { extractMp4Artwork } from '@/domain/artwork/mp4';
+import { extractOggArtwork } from '@/domain/artwork/ogg';
 import {
   renderOptimizedVariant,
   targetExtension,
@@ -62,7 +63,7 @@ export const MAX_ATTEMPTS_PER_ALBUM = 5;
 export const EXTRACTION_CONCURRENCY = 3;
 
 /** Extensiones de audio cuyo contenedor sabemos inspeccionar. */
-const EMBEDDED_ART_EXTENSIONS = new Set(['mp3', 'm4a', 'mp4', 'm4b', 'aac', 'flac']);
+const EMBEDDED_ART_EXTENSIONS = new Set(['mp3', 'm4a', 'mp4', 'm4b', 'aac', 'flac', 'ogg', 'opus', 'oga']);
 
 /**
  * Nombres base habituales de la portada de carpeta (sin extensión).
@@ -471,6 +472,17 @@ async function readEmbeddedArtwork(uri: string): Promise<EmbeddedArtwork | null>
         return await instance.readBytes(length);
       };
       const artwork = await extractFlacArtwork(reader, size);
+      return artwork && artwork.data.length <= EMBEDDED_ART_MAX_BYTES ? artwork : null;
+    }
+
+    // Firma "OggS" → contenedor Ogg (Opus/Vorbis con Vorbis comments).
+    if (ascii(header, 0, 4) === 'OggS') {
+      const instance = handle;
+      const reader = async (offset: number, length: number) => {
+        instance.offset = offset;
+        return await instance.readBytes(length);
+      };
+      const artwork = await extractOggArtwork(reader, size);
       return artwork && artwork.data.length <= EMBEDDED_ART_MAX_BYTES ? artwork : null;
     }
 
