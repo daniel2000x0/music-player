@@ -35,7 +35,8 @@ describe('theme catalog', () => {
     expect(light?.icon).toBe(LIGHT_THEME_LOGO);
     expect(dark?.icon).toBe(DARK_THEME_LOGO);
     expect(light?.icon).not.toBe(DEFAULT_THEME_LOGO);
-    expect(dark?.icon).not.toBe(DEFAULT_THEME_LOGO);
+    // El logotipo por defecto es el mismo recurso que el tema oscuro.
+    expect(DEFAULT_THEME_LOGO).toBe(DARK_THEME_LOGO);
     expect(getThemeLogo('light')).toBe(LIGHT_THEME_LOGO);
     expect(getThemeLogo('dark')).toBe(DARK_THEME_LOGO);
     expect(getThemeLogo('hungergames')).toBe(HUNGER_GAMES_THEME_LOGO);

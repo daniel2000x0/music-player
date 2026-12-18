@@ -12,9 +12,10 @@ export const LOGO_HORIZONTAL: ImageSourcePropType = require('../../assets/images
 
 /**
  * Logotipo predeterminado de la app. Se usa como fallback para temas sin imagen
- * específica asignada.
+ * específica asignada. Comparte la imagen del tema oscuro para que no exista un
+ * recurso adicional que mantener.
  */
-export const DEFAULT_THEME_LOGO: ImageSourcePropType = require('../../assets/images/defaultLogo.png');
+export const DEFAULT_THEME_LOGO: ImageSourcePropType = APP_ICON_DARK;
 
 /** Imagen específica del tema claro (selector/preview y splash interno). */
 export const LIGHT_THEME_LOGO: ImageSourcePropType = APP_ICON_LIGHT;
