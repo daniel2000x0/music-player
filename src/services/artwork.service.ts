@@ -278,6 +278,31 @@ async function storedArtworkFile(key: string): Promise<File | null> {
   return null;
 }
 
+/**
+ * Portada persistida para una pista, sin leer el audio de nuevo.
+ *
+ * LÓGICA: una actualización del parser puede dejar un JPEG ya cacheado mientras
+ * la fila sigue con `artwork_uri = NULL` y `artwork_checked_at` sellado. Reutilizar
+ * ese archivo evita reextraerlo y permite recuperar portadas que el backfill
+ * automático ya no revisitaba. No busca en la mediateca ni en la carpeta.
+ */
+export async function findStoredArtworkForSong(song: {
+  mediaId: string;
+  contentKey?: string | null;
+}): Promise<string | null> {
+  const byContentKey = await storedArtworkFile(artworkKeyFor(song));
+  if (byContentKey) {
+    return byContentKey.uri;
+  }
+  if (song.contentKey && song.contentKey !== song.mediaId) {
+    const byMediaId = await storedArtworkFile(song.mediaId);
+    if (byMediaId) {
+      return byMediaId.uri;
+    }
+  }
+  return null;
+}
+
 async function readFilePrefix(file: File, length: number): Promise<Uint8Array | null> {
   let handle: FileHandle | null = null;
   try {

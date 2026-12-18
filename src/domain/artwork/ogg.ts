@@ -259,8 +259,10 @@ function artworkFromCommentPicture(value: string): {
 /**
  * Extrae la portada embebida de un archivo Ogg (Opus/Vorbis).
  *
- * Devuelve `null` si el archivo no es Ogg, no trae paquete de comentarios o no
- * contiene una imagen reconocible.
+ * Soporta `METADATA_BLOCK_PICTURE` (FLAC picture block en base64, convención
+ * moderna) y `COVERART` (imagen cruda en base64, convención legacy de algunos
+ * tagueadores). Devuelve `null` si no es Ogg, no trae comentarios o no contiene
+ * una imagen reconocible.
  */
 export async function extractOggArtwork(
   read: AsyncByteReader,
@@ -272,20 +274,41 @@ export async function extractOggArtwork(
   }
 
   let anyArtwork: EmbeddedArtwork | null = null;
+  let coverArtFallback: EmbeddedArtwork | null = null;
+
   for (const entry of parseVorbisComments(packet)) {
-    if (entry.key !== 'METADATA_BLOCK_PICTURE') {
+    if (entry.key === 'METADATA_BLOCK_PICTURE') {
+      const result = artworkFromCommentPicture(entry.value);
+      if (!result) {
+        continue;
+      }
+      // Prefiere la portada frontal (tipo 3), igual que FLAC.
+      if (result.pictureType === 3) {
+        return result.artwork;
+      }
+      anyArtwork = anyArtwork ?? result.artwork;
       continue;
     }
-    const result = artworkFromCommentPicture(entry.value);
-    if (!result) {
-      continue;
+
+    // COVERART (legacy): base64 de la imagen cruda, no un bloque PICTURE.
+    // Se guarda como respaldo por si no aparece METADATA_BLOCK_PICTURE válido.
+    if (entry.key === 'COVERART' && !coverArtFallback) {
+      const decoded = decodeBase64(valueToBase64Bytes(entry.value));
+      if (!decoded) {
+        continue;
+      }
+      const artwork = sniffArtwork(decoded);
+      if (artwork) {
+        coverArtFallback = artwork;
+      }
     }
-    // Prefiere la portada frontal (tipo 3), igual que FLAC.
-    if (result.pictureType === 3) {
-      return result.artwork;
-    }
-    anyArtwork = anyArtwork ?? result.artwork;
   }
 
-  return anyArtwork;
+  return anyArtwork ?? coverArtFallback;
+}
+
+function valueToBase64Bytes(value: string): string {
+  // Algunos tagueadores guardan base64 con espacios/saltos; decodeBase64 ya
+  // limpia, pero normalizamos acá para dejar la intención explícita.
+  return value.trim();
 }

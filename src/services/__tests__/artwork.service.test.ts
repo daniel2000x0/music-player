@@ -6,6 +6,7 @@ import { logError } from '@/services/error-log.service';
 import {
   MAX_ATTEMPTS_PER_ALBUM,
   assignAlbumArtwork,
+  findStoredArtworkForSong,
   isUsableArtworkUri,
   needsArtworkRepair,
   remapArtworkUri,
@@ -114,6 +115,35 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+describe('findStoredArtworkForSong', () => {
+  it('devuelve la portada guardada con la huella de contenido', async () => {
+    const cached = 'file:///documents/artwork/key-1.jpg';
+    __seedFile(cached, JPEG);
+
+    await expect(
+      findStoredArtworkForSong({ mediaId: 'media-1', contentKey: 'key-1' })
+    ).resolves.toBe(cached);
+  });
+
+  it('recupera una portada antigua indexada por mediaId', async () => {
+    const cached = 'file:///documents/artwork/content___media_external_audio_media_1.jpg';
+    __seedFile(cached, JPEG);
+
+    await expect(
+      findStoredArtworkForSong({
+        mediaId: 'content://media/external/audio/media/1',
+        contentKey: 'key-1',
+      })
+    ).resolves.toBe(cached);
+  });
+
+  it('no extrae nada cuando no hay archivo persistido', async () => {
+    await expect(
+      findStoredArtworkForSong({ mediaId: 'media-1', contentKey: 'key-1' })
+    ).resolves.toBeNull();
+  });
 });
 
 describe('resolveArtworkUri: caché y arte embebido', () => {

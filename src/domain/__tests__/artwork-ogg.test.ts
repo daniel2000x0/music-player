@@ -235,4 +235,17 @@ describe('extractOggArtwork', () => {
     const file = new TextEncoder().encode('ID3garbage');
     await expect(extractOggArtwork(readerFor(file), file.length)).resolves.toBeNull();
   });
+
+  it('extracts legacy COVERART (raw image base64) when no METADATA_BLOCK_PICTURE exists', async () => {
+    const encoded = base64(JPEG);
+    const file = concat(
+      oggPage([opusIdPacket()], { sequence: 0, headerType: 0x02 }),
+      oggPage([commentPacket('OpusTags', ['TITLE=Track', `COVERART=${encoded}`])], { sequence: 1 })
+    );
+
+    const artwork = await extractOggArtwork(readerFor(file), file.length);
+
+    expect(artwork?.mime).toBe('image/jpeg');
+    expect(Array.from(artwork?.data ?? [])).toEqual(Array.from(JPEG));
+  });
 });

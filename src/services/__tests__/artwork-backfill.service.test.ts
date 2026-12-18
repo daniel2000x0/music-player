@@ -6,6 +6,7 @@ import {
 } from '@/data/repositories/song.repository';
 import type { ScanProgress } from '@/domain/library/scan-progress';
 import {
+  findStoredArtworkForSong,
   isUsableArtworkUri,
   resolveAlbumArtwork,
   resolveArtworkUri,
@@ -20,6 +21,7 @@ import { logError } from '@/services/error-log.service';
 jest.mock('@/data/repositories/song.repository', () => ({
   songRepository: {
     getArtworkCandidates: jest.fn(async () => []),
+    getArtworkRecoveryCandidates: jest.fn(async () => []),
     applyArtworkBackfill: jest.fn(async () => undefined),
     getStoredAlbumArtwork: jest.fn(async () => []),
     getAlbumArtworkFallbacks: jest.fn(async () => new Map<number, string[]>()),
@@ -33,6 +35,7 @@ jest.mock('@/data/repositories/song.repository', () => ({
 jest.mock('@/services/artwork.service', () => ({
   EXTRACTION_CONCURRENCY: 2,
   ensureArtworkVariants: jest.fn(async () => true),
+  findStoredArtworkForSong: jest.fn(async () => null),
   isManagedArtworkUri: jest.fn(() => true),
   resolveAlbumArtwork: jest.fn(async () => null),
   resolveArtworkUri: jest.fn(async () => null),
@@ -44,6 +47,7 @@ jest.mock('@/services/error-log.service', () => ({
 }));
 
 const mockedCandidates = jest.mocked(songRepository.getArtworkCandidates);
+const mockedRecovery = jest.mocked(songRepository.getArtworkRecoveryCandidates);
 const mockedApply = jest.mocked(songRepository.applyArtworkBackfill);
 const mockedAlbums = jest.mocked(songRepository.getStoredAlbumArtwork);
 const mockedFallbacks = jest.mocked(songRepository.getAlbumArtworkFallbacks);
@@ -53,6 +57,7 @@ const mockedReplace = jest.mocked(songRepository.replaceArtworkUri);
 const mockedClear = jest.mocked(songRepository.clearArtworkUri);
 const mockedResolve = jest.mocked(resolveAlbumArtwork);
 const mockedResolveUri = jest.mocked(resolveArtworkUri);
+const mockedFindStored = jest.mocked(findStoredArtworkForSong);
 const mockedIsUsable = jest.mocked(isUsableArtworkUri);
 const mockedLogError = jest.mocked(logError);
 
@@ -82,6 +87,7 @@ function album(id: number, artworkUri: string | null): StoredAlbumArtwork {
 beforeEach(() => {
   jest.clearAllMocks();
   mockedCandidates.mockReset();
+  mockedRecovery.mockReset();
   mockedApply.mockReset();
   mockedAlbums.mockReset();
   mockedFallbacks.mockReset();
@@ -91,8 +97,10 @@ beforeEach(() => {
   mockedClear.mockReset();
   mockedResolve.mockReset();
   mockedResolveUri.mockReset();
+  mockedFindStored.mockReset();
   mockedIsUsable.mockReset();
   mockedCandidates.mockResolvedValue([]);
+  mockedRecovery.mockResolvedValue([]);
   mockedApply.mockResolvedValue(undefined);
   mockedAlbums.mockResolvedValue([]);
   mockedFallbacks.mockResolvedValue(new Map<number, string[]>());
@@ -102,6 +110,7 @@ beforeEach(() => {
   mockedClear.mockResolvedValue(undefined);
   mockedResolve.mockResolvedValue(null);
   mockedResolveUri.mockResolvedValue(null);
+  mockedFindStored.mockResolvedValue(null);
   mockedIsUsable.mockResolvedValue(true);
 });
 
@@ -400,10 +409,29 @@ describe('runArtworkBackfill', () => {
     expect(report).toMatchObject({ resolved: 1, albums: 1 });
   });
 
-  it('pasa el modo forzado al repositorio', async () => {
+  it('recupera una portada cacheada de una pista ya verificada', async () => {
+    const orphan = candidate(7, 30);
+    const artwork = 'file:///documents/artwork/orphan.jpg';
+    mockedRecovery.mockResolvedValueOnce([orphan]);
+    mockedFindStored.mockResolvedValueOnce(artwork);
+
+    const report = await runArtworkBackfill();
+
+    expect(mockedFindStored).toHaveBeenCalledWith(orphan);
+    expect(mockedApply).toHaveBeenCalledWith({
+      songIds: [7],
+      albumId: 30,
+      artwork,
+      checkedAt: expect.any(Number),
+    });
+    expect(report).toMatchObject({ candidates: 1, resolved: 1 });
+  });
+
+  it('pasa el modo forzado al repositorio y no busca huérfanos por separado', async () => {
     await runArtworkBackfill({ force: true });
 
     expect(mockedCandidates).toHaveBeenCalledWith(true);
+    expect(mockedRecovery).not.toHaveBeenCalled();
   });
 
   it('informa de las URIs reparadas antes del barrido', async () => {

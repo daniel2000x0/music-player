@@ -710,6 +710,38 @@ export const songRepository = {
   },
 
   /**
+   * Pistas sin portada que ya fueron verificadas en un barrido anterior.
+   *
+   * El backfill automático no las vuelve a mirar, pero puede existir una imagen
+   * persistida huérfana: el parser la escribió y la transacción de SQLite no
+   * llegó a guardar la URI (o cambió la clave de caché). Estas filas se revisan
+   * solo contra el archivo ya almacenado, sin leer audio.
+   */
+  async getArtworkRecoveryCandidates(): Promise<ArtworkCandidate[]> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{
+      id: number;
+      media_id: string;
+      uri: string;
+      album_id: number;
+      content_key: string | null;
+    }>(
+      `SELECT s.id, s.media_id, s.uri, s.album_id, s.content_key
+       FROM songs s
+       WHERE s.is_available = 1
+         AND s.artwork_uri IS NULL
+         AND s.artwork_checked_at IS NOT NULL`
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      mediaId: row.media_id,
+      uri: row.uri,
+      albumId: row.album_id,
+      contentKey: row.content_key,
+    }));
+  },
+
+  /**
    * Persiste el resultado del barrido de un álbum: asigna la portada hallada
    * (si la hay) y sella `artwork_checked_at` en sus pistas candidatas.
    *

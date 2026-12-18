@@ -7,6 +7,7 @@ import type { ScanProgress } from '@/domain/library/scan-progress';
 import {
   EXTRACTION_CONCURRENCY,
   ensureArtworkVariants,
+  findStoredArtworkForSong,
   isManagedArtworkUri,
   isUsableArtworkUri,
   resolveAlbumArtwork,
@@ -255,9 +256,31 @@ export async function runArtworkBackfill(
   }
 
   const candidates = await songRepository.getArtworkCandidates(force);
-  if (candidates.length === 0) {
+  // Las pistas ya selladas no se reextraen, pero pueden conservar una imagen
+  // persistida huérfana de una versión anterior del parser. Se recupera solo
+  // desde el archivo ya cacheado, sin volver a abrir el audio.
+  const recovery = force ? [] : await songRepository.getArtworkRecoveryCandidates();
+  const recovered = new Map<number, string>();
+  for (const candidate of recovery) {
+    try {
+      const uri = await findStoredArtworkForSong(candidate);
+      if (!uri) {
+        continue;
+      }
+      recovered.set(candidate.id, uri);
+      try {
+        await ensureArtworkVariants(uri);
+      } catch (error) {
+        logError('artwork-backfill', 'recover-variants', error);
+      }
+    } catch (error) {
+      logError('artwork-backfill', 'recover-stored', error);
+    }
+  }
+
+  if (candidates.length === 0 && recovered.size === 0) {
     return {
-      candidates: 0,
+      candidates: candidates.length + recovery.length,
       resolved: 0,
       albums: 0,
       albumsRepaired,
@@ -295,6 +318,26 @@ export async function runArtworkBackfill(
   let resolved = 0;
   let albums = 0;
   const albumsWithArtwork: number[] = [];
+
+  for (const candidate of recovery) {
+    const artwork = recovered.get(candidate.id);
+    if (!artwork) {
+      continue;
+    }
+    try {
+      await songRepository.applyArtworkBackfill({
+        songIds: [candidate.id],
+        albumId: candidate.albumId,
+        artwork,
+        checkedAt,
+      });
+      resolved += 1;
+      albumsWithArtwork.push(candidate.albumId);
+    } catch (error) {
+      logError('artwork-backfill', 'recover-persist', error);
+    }
+  }
+
   for (let index = 0; index < entries.length; index++) {
     const group = entries[index];
     const artwork = uris[index];
@@ -328,7 +371,7 @@ export async function runArtworkBackfill(
   }
 
   return {
-    candidates: candidates.length,
+    candidates: candidates.length + recovery.length,
     resolved,
     albums,
     albumsRepaired,
